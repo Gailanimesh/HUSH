@@ -11,6 +11,7 @@ import com.google.android.gms.location.GeofencingEvent
 import com.silentzone.alarm.AlarmVibrationService
 import com.silentzone.alarm.TravelAlarmNotifier
 import com.silentzone.data.db.SilentZoneDatabase
+import com.silentzone.data.model.ZoneTrackingState
 import com.silentzone.sound.SoundProfileManager
 import com.silentzone.sound.ZoneSoundMode
 import kotlinx.coroutines.CoroutineScope
