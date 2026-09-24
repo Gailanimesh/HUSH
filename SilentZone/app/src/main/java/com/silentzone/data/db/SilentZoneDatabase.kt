@@ -24,6 +24,7 @@ abstract class SilentZoneDatabase : RoomDatabase() {
     abstract fun travelAlarmDao(): TravelAlarmDao
     abstract fun categoryRuleDao(): CategoryRuleDao
     abstract fun deletedPlaceDao(): DeletedPlaceDao
+    abstract fun zoneTrackingStateDao(): ZoneTrackingStateDao
 
     companion object {
         @Volatile
