@@ -89,11 +89,9 @@ class SilentZoneApp : Application() {
                 val activeZones = silenceZoneRepository.getActiveZones()
                 val armedAlarms = travelAlarmRepository.getArmedAlarms()
                 val enabledRules = categoryRuleRepository.getEnabledRules()
-                com.silentzone.location.LocationMonitorController.checkAndSync(
+                com.silentzone.location.TrackingCoordinator.reconcile(
                     this@SilentZoneApp,
-                    activeZones.size,
-                    armedAlarms.size,
-                    enabledRules.size
+                    com.silentzone.location.TrackingCoordinator.Reason.APP_START
                 )
             }
         }
