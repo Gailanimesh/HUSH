@@ -58,7 +58,8 @@ object TrackingCoordinator {
         LocationMonitorController.syncMonitoringState(
             appContext,
             activeZonesCount = activeZones.size,
-            armedAlarmsCount = armedAlarms.size
+            armedAlarmsCount = armedAlarms.size,
+            enabledRulesCount = 0
         )
     }
 
