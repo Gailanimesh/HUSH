@@ -100,6 +100,22 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val zone = db.silenceZoneDao().getZoneById(zoneId) ?: return
         if (!zone.isActive) return
 
+        val stateDao = db.zoneTrackingStateDao()
+        val now = System.currentTimeMillis()
+
+        // Persist transient tracking state so process death/reboot does not erase
+        // an in-progress dwell period.
+        if (transitionType == Geofence.GEOFENCE_TRANSITION_ENTER && zone.dwellMinutes > 0 && !zone.currentlySilenced) {
+            stateDao.upsert(
+                ZoneTrackingState(
+                    zoneId = zoneId,
+                    state = ZoneTrackingState.State.DWELLING,
+                    stateSinceEpochMs = now,
+                    dwellDeadlineEpochMs = now + zone.dwellMinutes * 60_000L
+                )
+            )
+        }
+
         val shouldSilence = (transitionType == Geofence.GEOFENCE_TRANSITION_DWELL && zone.dwellMinutes > 0) ||
                 (transitionType == Geofence.GEOFENCE_TRANSITION_ENTER && zone.dwellMinutes <= 0)
 
@@ -113,6 +129,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                             id = zoneId,
                             silenced = true,
                             priorMode = currentMode
+                        )
+                        stateDao.upsert(
+                            ZoneTrackingState(
+                                zoneId = zoneId,
+                                state = ZoneTrackingState.State.SILENCED,
+                                stateSinceEpochMs = now,
+                                lastVerifiedAtEpochMs = now
+                            )
                         )
                         notifier.showSilenceZoneNotification(zone.name, isSilenced = true, targetMode = zone.targetMode)
                         Log.d(TAG, "Silence triggered for ${zone.name} (transition=$transitionType, targetMode=${zone.targetMode})")
@@ -130,6 +154,14 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
                         id = zoneId,
                         silenced = false,
                         priorMode = zone.priorRingerMode
+                    )
+                    stateDao.upsert(
+                        ZoneTrackingState(
+                            zoneId = zoneId,
+                            state = ZoneTrackingState.State.OUTSIDE,
+                            stateSinceEpochMs = now,
+                            lastVerifiedAtEpochMs = now
+                        )
                     )
                     notifier.showSilenceZoneNotification(zone.name, isSilenced = false, targetMode = zone.targetMode)
                     Log.d(TAG, "Exit triggered for ${zone.name}; released sound lock (forceFull=$shouldForceRestore) and restored prior state.")
