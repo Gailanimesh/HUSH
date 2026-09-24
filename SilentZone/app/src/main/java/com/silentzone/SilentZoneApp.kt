@@ -86,9 +86,6 @@ class SilentZoneApp : Application() {
 
             // Foreground service only requires FINE/COARSE location permission to start
             if (com.silentzone.location.LocationMonitorController.hasLocationPermission(this@SilentZoneApp)) {
-                val activeZones = silenceZoneRepository.getActiveZones()
-                val armedAlarms = travelAlarmRepository.getArmedAlarms()
-                val enabledRules = categoryRuleRepository.getEnabledRules()
                 com.silentzone.location.TrackingCoordinator.reconcile(
                     this@SilentZoneApp,
                     com.silentzone.location.TrackingCoordinator.Reason.APP_START
