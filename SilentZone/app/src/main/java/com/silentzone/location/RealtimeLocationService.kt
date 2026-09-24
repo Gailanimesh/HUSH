@@ -56,8 +56,8 @@ class RealtimeLocationService : Service() {
         const val ACTION_START_MONITORING = "com.silentzone.ACTION_START_MONITORING"
         const val ACTION_STOP_MONITORING = "com.silentzone.ACTION_STOP_MONITORING"
 
-        private const val UPDATE_INTERVAL_MS = 3000L
-        private const val FASTEST_INTERVAL_MS = 2000L
+        private const val UPDATE_INTERVAL_MS = 5000L
+        private const val FASTEST_INTERVAL_MS = 3000L
         private const val HYSTERESIS_BUFFER_METERS = 6f
         private const val MAX_ACCURACY_METERS = 70f
         private const val AUTO_PROTECT_ZONE_ID = -9999L
@@ -219,7 +219,7 @@ class RealtimeLocationService : Service() {
         // 1. Continuous high-accuracy fused location updates (every 2s) with accurate location gating
         val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, UPDATE_INTERVAL_MS)
             .setMinUpdateIntervalMillis(FASTEST_INTERVAL_MS)
-            .setMinUpdateDistanceMeters(0f)
+            .setMinUpdateDistanceMeters(10f)
             .setWaitForAccurateLocation(false)
             .build()
 
@@ -267,12 +267,11 @@ class RealtimeLocationService : Service() {
         lastFilteredLocation = location
         lastLocationTimeMs = now
 
-        val enabledRules = db.categoryRuleDao().getEnabledRules()
         val activeZones = db.silenceZoneDao().getActiveZones()
         val armedAlarms = db.travelAlarmDao().getArmedAlarms()
 
         // 0. Active tracking safeguard: Stop service when NO armed travel alarms exist
-        if (armedAlarms.isEmpty() && activeAutoPlace == null) {
+        if (armedAlarms.isEmpty()) {
             Log.d(TAG, "No armed travel alarms. Stopping RealtimeLocationService active tracking mode.")
             stopSelf()
             return
