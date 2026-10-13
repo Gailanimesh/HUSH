@@ -72,7 +72,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         com.silentzone.location.RealtimeLocationService.currentLocation,
         _fallbackLocation
     ) { fgsLoc, fallbackLoc ->
-        fgsLoc ?: fallbackLoc
+        listOfNotNull(fgsLoc, fallbackLoc).maxByOrNull { it.elapsedRealtimeNanos }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val isMonitoringActive: StateFlow<Boolean> = com.silentzone.location.RealtimeLocationService.isServiceRunning
@@ -168,6 +168,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshPermissions() {
         _permissionStatus.value = PermissionHandler.checkPermissions(getApplication())
+        viewModelScope.launch {
+            if (app.geofenceManager.hasRequiredPermissions()) {
+                silenceZoneRepo.syncGeofences()
+                travelAlarmRepo.syncGeofences()
+            }
+            com.silentzone.location.LocationMonitorController.syncMonitoringState(
+                getApplication(), silenceZoneRepo.getActiveZones().size,
+                travelAlarmRepo.getArmedAlarms().size
+            )
+        }
     }
 
     suspend fun getCurrentLocation(): Location? {

@@ -21,7 +21,7 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
 
         Log.d(TAG, "Device booted. Re-registering active SilentZone and TravelAlarm geofences.")
 
@@ -45,6 +45,7 @@ class BootReceiver : BroadcastReceiver() {
                     Log.d(TAG, "Re-registered TravelAlarm: ${alarm.name}")
                 }
 
+                com.silentzone.location.WatchdogReceiver.scheduleHeartbeat(context)
                 Log.d(TAG, "Boot geofence restoration completed: ${activeZones.size} zones, ${armedAlarms.size} alarms.")
             } catch (e: Exception) {
                 Log.e(TAG, "Error re-registering geofences after boot", e)

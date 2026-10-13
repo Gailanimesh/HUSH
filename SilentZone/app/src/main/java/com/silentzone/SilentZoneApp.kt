@@ -84,18 +84,9 @@ class SilentZoneApp : Application() {
                 travelAlarmRepository.syncGeofences()
             }
 
-            // Foreground service only requires FINE/COARSE location permission to start
-            if (com.silentzone.location.LocationMonitorController.hasLocationPermission(this@SilentZoneApp)) {
-                val activeZones = silenceZoneRepository.getActiveZones()
-                val armedAlarms = travelAlarmRepository.getArmedAlarms()
-                val enabledRules = categoryRuleRepository.getEnabledRules()
-                com.silentzone.location.LocationMonitorController.checkAndSync(
-                    this@SilentZoneApp,
-                    activeZones.size,
-                    armedAlarms.size,
-                    enabledRules.size
-                )
-            }
+            // Application.onCreate also runs for background broadcasts. Start location
+            // tracking from the visible activity's permission refresh, not this callback.
+            com.silentzone.location.WatchdogReceiver.scheduleHeartbeat(this@SilentZoneApp)
         }
     }
 }

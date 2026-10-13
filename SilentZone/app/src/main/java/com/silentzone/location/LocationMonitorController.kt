@@ -68,23 +68,14 @@ object LocationMonitorController {
 
     fun stopMonitoring(context: Context) {
         try {
-            val intent = Intent(context, RealtimeLocationService::class.java).apply {
-                action = RealtimeLocationService.ACTION_STOP_MONITORING
-            }
-            context.startService(intent)
+            context.stopService(Intent(context, RealtimeLocationService::class.java))
             Log.d(TAG, "Requested RealtimeLocationService stop.")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to stop RealtimeLocationService", e)
         }
     }
 
-    /**
-     * Synchronizes the RealtimeLocationService state.
-     * Geofencing (via GeofenceManager) is the primary 24/7 background mechanism for Silence Zones,
-     * consuming 0% CPU and zero wake locks.
-     * RealtimeLocationService (FGS) is an explicit on-demand active tracking mode, reserved strictly
-     * for armed Travel Alarms requiring continuous proximity evaluation during transit.
-     */
+    /** Tracks saved zones and armed alarms; discovery categories alone do not enable tracking. */
     fun syncMonitoringState(
         context: Context,
         activeZonesCount: Int,
@@ -92,7 +83,7 @@ object LocationMonitorController {
         enabledRulesCount: Int = 0
     ) {
         Log.d(TAG, "syncMonitoringState: zones=$activeZonesCount, alarms=$armedAlarmsCount, rules=$enabledRulesCount")
-        val needsActiveTracking = armedAlarmsCount > 0
+        val needsActiveTracking = ProximityPolicy.needsTracking(activeZonesCount, armedAlarmsCount)
         if (needsActiveTracking) {
             startMonitoring(context)
         } else {

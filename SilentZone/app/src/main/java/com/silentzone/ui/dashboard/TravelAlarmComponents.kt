@@ -62,7 +62,7 @@ fun TravelAlarmCard(
                 alarm.longitude,
                 res
             )
-            res[0].toInt()
+            res[0]
         }
     }
 
@@ -179,13 +179,13 @@ fun TravelAlarmCard(
             val currentDist = distanceMeters
             if (currentDist != null && alarm.isArmed && !alarm.hasTriggeredThisTrip) {
                 Spacer(modifier = Modifier.height(10.dp))
-                val isInside = currentDist <= alarm.radius.toInt()
-                val hudText = if (isInside) {
-                    "Live: ${currentDist}m to stop (Within alert perimeter)"
-                } else {
-                    val toTrigger = currentDist - alarm.radius.toInt()
-                    "Live: ${currentDist}m away (Triggers in ${toTrigger}m)"
-                }
+                val accuracy = userLocation?.takeIf { it.hasAccuracy() }?.accuracy ?: Float.NaN
+                val isInside = com.silentzone.location.ProximityPolicy.classify(
+                    currentDist, alarm.radius, accuracy
+                ) == com.silentzone.location.ProximityPolicy.Position.INSIDE
+                val hudText = com.silentzone.location.ProximityPolicy.distanceLabel(
+                    currentDist, alarm.radius, accuracy
+                ) + "\n" + ("Arrival alarm armed")
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = if (isInside) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -208,7 +208,7 @@ fun TravelAlarmCard(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
