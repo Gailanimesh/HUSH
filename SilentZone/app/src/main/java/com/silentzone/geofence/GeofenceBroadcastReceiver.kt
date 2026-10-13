@@ -16,6 +16,10 @@ import com.silentzone.sound.ZoneSoundMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import com.silentzone.location.RealtimeLocationService
+import com.silentzone.location.ProximityPolicy
+import android.os.SystemClock
 
 /**
  * Lightweight BroadcastReceiver for geofence transition callbacks.
@@ -50,35 +54,45 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val db = SilentZoneDatabase.getDatabase(context)
-                val soundManager = SoundProfileManager(context)
-                val notifier = TravelAlarmNotifier(context)
-                val geofenceManager = GeofenceManager(context)
+                RealtimeLocationService.transitionMutex.withLock {
+                    // A healthy realtime stream owns transitions. Fall back to Play Services
+                    // when it stops or loses fresh fixes, rather than applying two policies.
+                    val live = RealtimeLocationService.currentLocation.value
+                    if (RealtimeLocationService.isServiceRunning.value && live != null &&
+                        ProximityPolicy.usableFix(live.hasAccuracy(), live.accuracy,
+                            SystemClock.elapsedRealtime() - live.elapsedRealtimeNanos / 1_000_000L)) {
+                        return@withLock
+                    }
+                    val db = SilentZoneDatabase.getDatabase(context)
+                    val soundManager = SoundProfileManager(context)
+                    val notifier = TravelAlarmNotifier(context)
+                    val geofenceManager = GeofenceManager(context)
 
-                for (geofence in triggeringGeofences) {
-                    val requestId = geofence.requestId
+                    for (geofence in triggeringGeofences) {
+                        val requestId = geofence.requestId
 
-                    when {
-                        requestId.startsWith(PREFIX_ZONE) -> {
-                            val zoneId = requestId.removePrefix(PREFIX_ZONE).toLongOrNull() ?: continue
-                            handleSilenceZoneTransition(
-                                zoneId = zoneId,
-                                transitionType = transitionType,
-                                db = db,
-                                soundManager = soundManager,
-                                notifier = notifier
-                            )
-                        }
+                        when {
+                            requestId.startsWith(PREFIX_ZONE) -> {
+                                val zoneId = requestId.removePrefix(PREFIX_ZONE).toLongOrNull() ?: continue
+                                handleSilenceZoneTransition(
+                                    zoneId = zoneId,
+                                    transitionType = transitionType,
+                                    db = db,
+                                    soundManager = soundManager,
+                                    notifier = notifier
+                                )
+                            }
 
-                        requestId.startsWith(PREFIX_ALARM) -> {
-                            val alarmId = requestId.removePrefix(PREFIX_ALARM).toLongOrNull() ?: continue
-                            handleTravelAlarmTransition(
-                                alarmId = alarmId,
-                                transitionType = transitionType,
-                                context = context,
-                                db = db,
-                                geofenceManager = geofenceManager
-                            )
+                            requestId.startsWith(PREFIX_ALARM) -> {
+                                val alarmId = requestId.removePrefix(PREFIX_ALARM).toLongOrNull() ?: continue
+                                handleTravelAlarmTransition(
+                                    alarmId = alarmId,
+                                    transitionType = transitionType,
+                                    context = context,
+                                    db = db,
+                                    geofenceManager = geofenceManager
+                                )
+                            }
                         }
                     }
                 }
@@ -154,7 +168,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             Log.d(TAG, "Enter triggered for TravelAlarm: ${alarm.name} (${alarm.id}). Firing alert (vibrationOnly=${alarm.vibrationOnly})")
 
             // Update state in Room
-            db.travelAlarmDao().updateTriggeredStatus(alarmId, hasTriggered = true, isArmed = false)
+            if (db.travelAlarmDao().claimTrigger(alarmId) == 0) return
             geofenceManager.removeTravelAlarmGeofence(alarmId)
 
             // Start vibration & alarm service

@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -72,7 +74,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         com.silentzone.location.RealtimeLocationService.currentLocation,
         _fallbackLocation
     ) { fgsLoc, fallbackLoc ->
-        fgsLoc ?: fallbackLoc
+        listOfNotNull(fgsLoc, fallbackLoc).maxByOrNull { it.elapsedRealtimeNanos }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val isMonitoringActive: StateFlow<Boolean> = com.silentzone.location.RealtimeLocationService.isServiceRunning
@@ -93,6 +95,15 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     )
     val selectedCategories: StateFlow<Set<String>> = _selectedCategories.asStateFlow()
 
+    private var scanJob: kotlinx.coroutines.Job? = null
+
+    private fun clearScan() {
+        scanJob?.cancel()
+        _discoveredPlaces.value = emptyList()
+        _isScanningPlaces.value = false
+        _scanStatusMessage.value = "Search again to apply the selected filters."
+    }
+
     fun toggleCategoryFilter(categoryKey: String) {
         val current = _selectedCategories.value.toMutableSet()
         if (current.contains(categoryKey)) {
@@ -102,6 +113,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             current.add(categoryKey)
         }
+        clearScan()
         _selectedCategories.value = current
     }
 
@@ -109,6 +121,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val searchRadius: StateFlow<Int> = _searchRadius.asStateFlow()
 
     fun setSearchRadius(radius: Int) {
+        clearScan()
         _searchRadius.value = radius.coerceIn(300, 5000)
     }
 
@@ -168,6 +181,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshPermissions() {
         _permissionStatus.value = PermissionHandler.checkPermissions(getApplication())
+        viewModelScope.launch {
+            if (app.geofenceManager.hasRequiredPermissions()) {
+                silenceZoneRepo.syncGeofences()
+                travelAlarmRepo.syncGeofences()
+            }
+            com.silentzone.location.LocationMonitorController.syncMonitoringState(
+                getApplication(), silenceZoneRepo.getActiveZones().size,
+                travelAlarmRepo.getArmedAlarms().size
+            )
+        }
     }
 
     suspend fun getCurrentLocation(): Location? {
@@ -328,47 +351,51 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         radiusMeters: Int = _searchRadius.value,
         categories: Set<String> = _selectedCategories.value
     ) {
-        viewModelScope.launch {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
             if (categories.isEmpty()) {
                 _scanStatusMessage.value = "Please select at least one category to search."
                 return@launch
             }
-
+            val searchRadius = radiusMeters.coerceIn(300, 5000)
             _isScanningPlaces.value = true
-            _scanStatusMessage.value = "Acquiring GPS location and scanning within ${radiusMeters}m..."
-
-            val loc = locationHelper.getFreshHighAccuracyLocation(timeoutMs = 5000L)
-                ?: userLocation.value
-                ?: locationHelper.getCurrentLocation()
-
-            val fallbackZone = silenceZones.value.firstOrNull()
-            val fallbackAlarm = travelAlarms.value.firstOrNull()
-            val (lat, lng) = when {
-                loc != null -> loc.latitude to loc.longitude
-                fallbackZone != null -> fallbackZone.latitude to fallbackZone.longitude
-                fallbackAlarm != null -> fallbackAlarm.latitude to fallbackAlarm.longitude
-                else -> null to null
-            }
-
-            if (lat == null || lng == null) {
-                _isScanningPlaces.value = false
-                _scanStatusMessage.value = "Unable to acquire location. Please turn on GPS and grant location permission."
-                return@launch
-            }
-
-            val places = smartCategoryManager.discoverPlaces(
-                latitude = lat,
-                longitude = lng,
-                radiusMeters = radiusMeters,
-                selectedCategories = categories,
-                context = getApplication()
-            )
-            _discoveredPlaces.value = places
-            _isScanningPlaces.value = false
-            _scanStatusMessage.value = if (places.isEmpty()) {
-                "No places found within ${radiusMeters}m. Try expanding the search radius or selecting more categories."
-            } else {
-                "Found ${places.size} places nearby — tap any place to configure or view on map."
+            _discoveredPlaces.value = emptyList()
+            _scanStatusMessage.value = "Acquiring GPS location and scanning within ${searchRadius}m..."
+            try {
+                val candidate = locationHelper.getFreshHighAccuracyLocation(timeoutMs = 5000L)
+                    ?: userLocation.value
+                    ?: locationHelper.getCurrentLocation()
+                val loc = candidate?.takeIf {
+                    com.silentzone.location.ProximityPolicy.usableFix(it.hasAccuracy(), it.accuracy,
+                        android.os.SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000L)
+                }
+                if (loc == null) {
+                    _scanStatusMessage.value = "A fresh, accurate GPS location is needed. Enable precise location and try again."
+                    return@launch
+                }
+                val places = smartCategoryManager.discoverPlaces(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
+                    radiusMeters = searchRadius,
+                    selectedCategories = categories,
+                    context = getApplication()
+                )
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                _discoveredPlaces.value = places
+                _scanStatusMessage.value = if (places.isEmpty()) {
+                    "No places found within ${searchRadius}m. Try expanding the radius or changing categories."
+                } else {
+                    "Found ${places.size} places within ${searchRadius}m · GPS ±${loc.accuracy.toInt()}m. Tap a place to configure it."
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _scanStatusMessage.value = "Search failed. Check your connection and try again."
+            } finally {
+                // A cancelled older scan must not reset the replacement scan's loading state.
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    _isScanningPlaces.value = false
+                }
             }
         }
     }

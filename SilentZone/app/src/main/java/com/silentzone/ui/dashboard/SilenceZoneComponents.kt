@@ -64,7 +64,7 @@ fun SilenceZoneCard(
                 zone.longitude,
                 res
             )
-            res[0].toInt()
+            res[0]
         }
     }
 
@@ -189,13 +189,13 @@ fun SilenceZoneCard(
             val currentDist = distanceMeters
             if (currentDist != null && zone.isActive) {
                 Spacer(modifier = Modifier.height(10.dp))
-                val isInside = currentDist <= zone.radius.toInt()
-                val hudText = if (isInside) {
-                    "Live: ${currentDist}m inside zone (Silencing active)"
-                } else {
-                    val toZone = currentDist - zone.radius.toInt()
-                    "Live: ${currentDist}m away (${toZone}m to boundary)"
-                }
+                val accuracy = userLocation?.takeIf { it.hasAccuracy() }?.accuracy ?: Float.NaN
+                val isInside = com.silentzone.location.ProximityPolicy.classify(
+                    currentDist, zone.radius, accuracy
+                ) == com.silentzone.location.ProximityPolicy.Position.INSIDE
+                val hudText = com.silentzone.location.ProximityPolicy.distanceLabel(
+                    currentDist, zone.radius, accuracy
+                ) + "\n" + (if (zone.currentlySilenced) "Sound profile applied" else "Waiting for confirmed entry / dwell")
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = if (isInside) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
@@ -218,7 +218,7 @@ fun SilenceZoneCard(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = if (isInside) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

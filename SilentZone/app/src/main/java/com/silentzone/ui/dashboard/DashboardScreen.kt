@@ -147,7 +147,7 @@ fun DashboardScreen(
 
                     if (userLocation != null) {
                         StatusBadge(
-                            text = "● Live GPS",
+                            text = if (isMonitoringActive) "● Monitoring" else "● Last location",
                             bgColor = MaterialTheme.colorScheme.primaryContainer,
                             textColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(end = 12.dp)

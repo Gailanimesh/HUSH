@@ -1,0 +1,37 @@
+import com.silentzone.location.ProximityPolicy;
+import static com.silentzone.location.ProximityPolicy.Position.*;
+
+/** Runs the actual shared production policy without Android or downloaded dependencies. */
+public class ProximityPolicyCheck {
+    private static int checks;
+    private static void check(boolean value, String message) {
+        checks++;
+        if (!value) throw new AssertionError(message);
+    }
+    public static void main(String[] args) {
+        check(ProximityPolicy.needsTracking(1, 0), "Zone-only tracking must stay alive");
+        check(ProximityPolicy.needsTracking(0, 1), "Alarm-only tracking must stay alive");
+        check(ProximityPolicy.needsTracking(2, 1), "Combined tracking");
+        check(!ProximityPolicy.needsTracking(0, 0), "Idle tracking stops");
+        check(ProximityPolicy.classify(80, 100, 10) == INSIDE, "Confirmed entry");
+        check(ProximityPolicy.classify(95, 100, 10) == UNCERTAIN, "Uncertainty overlaps boundary");
+        check(ProximityPolicy.classify(109, 100, 10) == UNCERTAIN, "Do not exit on GPS drift");
+        check(ProximityPolicy.classify(117, 100, 10) == OUTSIDE, "Confirmed exit");
+        check(ProximityPolicy.classify(90, 100, 10) == INSIDE, "Exact inner boundary");
+        check(ProximityPolicy.classify(116, 100, 10) == UNCERTAIN, "Exact outer boundary");
+        check(ProximityPolicy.classify(90, 50, 5) == INSIDE, "Legacy radius uses same 100m minimum");
+        check(ProximityPolicy.classify(Float.NaN, 100, 5) == UNCERTAIN, "Invalid distance");
+        check(ProximityPolicy.classify(20, 100, Float.NaN) == UNCERTAIN, "Missing accuracy");
+        check(ProximityPolicy.usableFix(true, 10, 30000), "Age limit accepted");
+        check(!ProximityPolicy.usableFix(true, 10, 30001), "Stale fix rejected");
+        check(!ProximityPolicy.usableFix(true, 10, -1), "Future fix rejected");
+        check(!ProximityPolicy.usableFix(false, 0, 0), "Missing accuracy rejected");
+        check(!ProximityPolicy.usableFix(true, 71, 0), "Poor accuracy rejected");
+        check(!ProximityPolicy.usableFix(true, Float.NaN, 0), "NaN accuracy rejected");
+        check(!ProximityPolicy.usableFix(true, -1, 0), "Negative accuracy rejected");
+        check(ProximityPolicy.distanceLabel(95.6f, 50, 12).equals(
+            "96m to centre · radius 100m · GPS ±12m"), "Display shares effective radius");
+        check(ProximityPolicy.distanceLabel(10, 100, Float.NaN).contains("accuracy unknown"), "Unknown accuracy label");
+        System.out.println(checks + " production policy checks passed");
+    }
+}
