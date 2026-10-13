@@ -55,46 +55,46 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 RealtimeLocationService.transitionMutex.withLock {
-                // A healthy realtime stream owns transitions. Fall back to Play Services
-                // when it stops or loses fresh fixes, rather than applying two policies.
-                val live = RealtimeLocationService.currentLocation.value
-                if (RealtimeLocationService.isServiceRunning.value && live != null &&
-                    ProximityPolicy.usableFix(live.hasAccuracy(), live.accuracy,
-                        SystemClock.elapsedRealtime() - live.elapsedRealtimeNanos / 1_000_000L)) {
-                    return@withLock
-                }
-                val db = SilentZoneDatabase.getDatabase(context)
-                val soundManager = SoundProfileManager(context)
-                val notifier = TravelAlarmNotifier(context)
-                val geofenceManager = GeofenceManager(context)
+                    // A healthy realtime stream owns transitions. Fall back to Play Services
+                    // when it stops or loses fresh fixes, rather than applying two policies.
+                    val live = RealtimeLocationService.currentLocation.value
+                    if (RealtimeLocationService.isServiceRunning.value && live != null &&
+                        ProximityPolicy.usableFix(live.hasAccuracy(), live.accuracy,
+                            SystemClock.elapsedRealtime() - live.elapsedRealtimeNanos / 1_000_000L)) {
+                        return@withLock
+                    }
+                    val db = SilentZoneDatabase.getDatabase(context)
+                    val soundManager = SoundProfileManager(context)
+                    val notifier = TravelAlarmNotifier(context)
+                    val geofenceManager = GeofenceManager(context)
 
-                for (geofence in triggeringGeofences) {
-                    val requestId = geofence.requestId
+                    for (geofence in triggeringGeofences) {
+                        val requestId = geofence.requestId
 
-                    when {
-                        requestId.startsWith(PREFIX_ZONE) -> {
-                            val zoneId = requestId.removePrefix(PREFIX_ZONE).toLongOrNull() ?: continue
-                            handleSilenceZoneTransition(
-                                zoneId = zoneId,
-                                transitionType = transitionType,
-                                db = db,
-                                soundManager = soundManager,
-                                notifier = notifier
-                            )
-                        }
+                        when {
+                            requestId.startsWith(PREFIX_ZONE) -> {
+                                val zoneId = requestId.removePrefix(PREFIX_ZONE).toLongOrNull() ?: continue
+                                handleSilenceZoneTransition(
+                                    zoneId = zoneId,
+                                    transitionType = transitionType,
+                                    db = db,
+                                    soundManager = soundManager,
+                                    notifier = notifier
+                                )
+                            }
 
-                        requestId.startsWith(PREFIX_ALARM) -> {
-                            val alarmId = requestId.removePrefix(PREFIX_ALARM).toLongOrNull() ?: continue
-                            handleTravelAlarmTransition(
-                                alarmId = alarmId,
-                                transitionType = transitionType,
-                                context = context,
-                                db = db,
-                                geofenceManager = geofenceManager
-                            )
+                            requestId.startsWith(PREFIX_ALARM) -> {
+                                val alarmId = requestId.removePrefix(PREFIX_ALARM).toLongOrNull() ?: continue
+                                handleTravelAlarmTransition(
+                                    alarmId = alarmId,
+                                    transitionType = transitionType,
+                                    context = context,
+                                    db = db,
+                                    geofenceManager = geofenceManager
+                                )
+                            }
                         }
                     }
-                }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing geofence transition", e)
