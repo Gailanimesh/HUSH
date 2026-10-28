@@ -12,6 +12,7 @@ import android.location.Location
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -52,14 +53,15 @@ import java.util.concurrent.ConcurrentHashMap
 class RealtimeLocationService : Service() {
 
     companion object {
+        internal val transitionMutex = Mutex()
+
         private const val TAG = "RealtimeLocationService"
         const val ACTION_START_MONITORING = "com.silentzone.ACTION_START_MONITORING"
         const val ACTION_STOP_MONITORING = "com.silentzone.ACTION_STOP_MONITORING"
 
-        private const val UPDATE_INTERVAL_MS = 5000L
-        private const val FASTEST_INTERVAL_MS = 3000L
+        private const val UPDATE_INTERVAL_MS = 3000L
+        private const val FASTEST_INTERVAL_MS = 2000L
         private const val HYSTERESIS_BUFFER_METERS = 6f
-        private const val MAX_ACCURACY_METERS = 70f
         private const val AUTO_PROTECT_ZONE_ID = -9999L
 
         // Live location exposed to UI and ViewModels
@@ -71,7 +73,6 @@ class RealtimeLocationService : Service() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val proximityMutex = Mutex()
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var db: SilentZoneDatabase
     private lateinit var soundManager: SoundProfileManager
@@ -99,9 +100,8 @@ class RealtimeLocationService : Service() {
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val lastLoc = result.lastLocation ?: return
-            _currentLocation.value = lastLoc
             serviceScope.launch {
-                proximityMutex.withLock {
+                transitionMutex.withLock {
                     evaluateProximity(lastLoc)
                 }
             }
@@ -116,6 +116,8 @@ class RealtimeLocationService : Service() {
             startForegroundNotification()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start foreground notification in onCreate", e)
+            stopSelf()
+            return
         }
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
@@ -129,8 +131,6 @@ class RealtimeLocationService : Service() {
             com.silentzone.data.repository.SilenceZoneRepository(db.silenceZoneDao(), geofenceManager, soundManager),
             com.silentzone.data.places.PlaceDiscoveryService()
         )
-
-        _isServiceRunning.value = true
 
         startLocationUpdates()
         Log.d(TAG, "RealtimeLocationService started.")
@@ -149,6 +149,8 @@ class RealtimeLocationService : Service() {
             startForegroundNotification()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to refresh foreground notification in onStartCommand", e)
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         try {
@@ -170,13 +172,13 @@ class RealtimeLocationService : Service() {
 
         val notification = NotificationCompat.Builder(this, TravelAlarmNotifier.CHANNEL_REALTIME_MONITOR)
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode)
-            .setContentTitle("Hush Active Transit")
-            .setContentText("Continuous proximity tracking for armed travel alarms")
+            .setContentTitle("Hush Location Monitoring")
+            .setContentText("Monitoring active silence zones and travel alarms")
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .setBigContentTitle("Hush • Transit Tracking Active")
-                    .bigText("Active high-accuracy proximity tracking is running for your armed travel alarms to alert you upon arrival.")
-                    .setSummaryText("Active Transit Tracking")
+                    .setBigContentTitle("Hush • Location Monitoring Active")
+                    .bigText("Location monitoring is running for your enabled silence zones and armed arrival alarms.")
+                    .setSummaryText("Zones & Arrival Alarms")
             )
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -213,28 +215,36 @@ class RealtimeLocationService : Service() {
 
         if (!hasFine && !hasCoarse) {
             Log.w(TAG, "Cannot start location updates without location permission.")
+            stopSelf()
             return
         }
 
         // 1. Continuous high-accuracy fused location updates (every 2s) with accurate location gating
         val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, UPDATE_INTERVAL_MS)
             .setMinUpdateIntervalMillis(FASTEST_INTERVAL_MS)
-            .setMinUpdateDistanceMeters(10f)
+            .setMinUpdateDistanceMeters(0f)
             .setWaitForAccurateLocation(false)
             .build()
 
         try {
-            fusedLocationClient.removeLocationUpdates(locationCallback)
             fusedLocationClient.requestLocationUpdates(
                 locationRequest,
                 locationCallback,
                 Looper.getMainLooper()
-            )
+            ).addOnSuccessListener {
+                _isServiceRunning.value = true
+            }.addOnFailureListener { error ->
+                Log.e(TAG, "Location subscription failed", error)
+                _isServiceRunning.value = false
+                stopSelf()
+            }
             Log.d(TAG, "Fused location tracking active (interval=${UPDATE_INTERVAL_MS}ms).")
         } catch (e: SecurityException) {
             Log.e(TAG, "SecurityException requesting fused location updates", e)
+            stopSelf()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to request fused location updates: ${e.message}")
+            stopSelf()
         }
     }
 
@@ -243,17 +253,25 @@ class RealtimeLocationService : Service() {
      * Features instant sub-second entry/exit response with debounced filtering to eliminate fluctuations.
      */
     private suspend fun evaluateProximity(location: Location) {
-        // Strict accuracy filter: reject coarse/fluctuating fixes (> 35m)
-        if (location.hasAccuracy() && location.accuracy > MAX_ACCURACY_METERS) {
-            Log.d(TAG, "Ignoring inaccurate fix (accuracy=${location.accuracy.toInt()}m > ${MAX_ACCURACY_METERS.toInt()}m threshold)")
+        val now = SystemClock.elapsedRealtime()
+        val fixTime = location.elapsedRealtimeNanos / 1_000_000L
+        if (!ProximityPolicy.usableFix(location.hasAccuracy(), location.accuracy, now - fixTime)) {
+            entryConfirmationCounts.clear()
+            exitConfirmationCounts.clear()
+            zoneDwellStartTime.clear()
             return
+        }
+        if (fixTime <= lastLocationTimeMs) return
+        if (fixTime - lastLocationTimeMs > ProximityPolicy.MAX_FIX_AGE_MS) {
+            entryConfirmationCounts.clear()
+            exitConfirmationCounts.clear()
+            zoneDwellStartTime.clear()
         }
 
         // Speed/teleport check: reject impossible multipath satellite spikes (> 45 m/s = 162 km/h)
         val prev = lastFilteredLocation
-        val now = System.currentTimeMillis()
         if (prev != null) {
-            val dtSec = (now - lastLocationTimeMs) / 1000f
+            val dtSec = (fixTime - lastLocationTimeMs) / 1000f
             if (dtSec in 0.5f..30f) {
                 val stepDist = FloatArray(1)
                 Location.distanceBetween(prev.latitude, prev.longitude, location.latitude, location.longitude, stepDist)
@@ -265,14 +283,19 @@ class RealtimeLocationService : Service() {
             }
         }
         lastFilteredLocation = location
-        lastLocationTimeMs = now
+        lastLocationTimeMs = fixTime
+        _currentLocation.value = location
 
         val activeZones = db.silenceZoneDao().getActiveZones()
+        val activeIds = activeZones.map { it.id }.toSet()
+        zoneDwellStartTime.keys.retainAll(activeIds)
+        entryConfirmationCounts.keys.retainAll(activeIds)
+        exitConfirmationCounts.keys.retainAll(activeIds + AUTO_PROTECT_ZONE_ID)
         val armedAlarms = db.travelAlarmDao().getArmedAlarms()
 
-        // 0. Active tracking safeguard: Stop service when NO armed travel alarms exist
-        if (armedAlarms.isEmpty()) {
-            Log.d(TAG, "No armed travel alarms. Stopping RealtimeLocationService active tracking mode.")
+        // Stop tracking only when all saved monitoring tasks are disabled.
+        if (!ProximityPolicy.needsTracking(activeZones.size, armedAlarms.size) && activeAutoPlace == null) {
+            Log.d(TAG, "No active zones or alarms. Stopping location tracking.")
             stopSelf()
             return
         }
@@ -321,7 +344,8 @@ class RealtimeLocationService : Service() {
 
             val effectiveRadius = zone.radius.coerceAtLeast(com.silentzone.geofence.GeofenceManager.MIN_ZONE_RADIUS_METERS)
 
-            if (distanceMeters <= effectiveRadius) {
+            val position = ProximityPolicy.classify(distanceMeters, effectiveRadius, location.accuracy)
+            if (position == ProximityPolicy.Position.INSIDE) {
                 // Device is clearly inside zone radius: clear any pending exit confirmation
                 exitConfirmationCounts.remove(zone.id)
 
@@ -336,8 +360,8 @@ class RealtimeLocationService : Service() {
                         }
                     } else {
                         // Dwell mode: verify loiter duration
-                        val entryTime = zoneDwellStartTime.computeIfAbsent(zone.id) { System.currentTimeMillis() }
-                        val elapsedMillis = System.currentTimeMillis() - entryTime
+                        val entryTime = zoneDwellStartTime.computeIfAbsent(zone.id) { SystemClock.elapsedRealtime() }
+                        val elapsedMillis = SystemClock.elapsedRealtime() - entryTime
                         val requiredMillis = zone.dwellMinutes * 60_000L
                         if (elapsedMillis >= requiredMillis) {
                             silenceZone(zone)
@@ -345,7 +369,7 @@ class RealtimeLocationService : Service() {
                         }
                     }
                 }
-            } else if (distanceMeters > (effectiveRadius + HYSTERESIS_BUFFER_METERS)) {
+            } else if (position == ProximityPolicy.Position.OUTSIDE) {
                 // Device has stepped outside the zone (beyond boundary + buffer)
                 entryConfirmationCounts.remove(zone.id)
                 zoneDwellStartTime.remove(zone.id)
@@ -353,12 +377,17 @@ class RealtimeLocationService : Service() {
                 if (zone.currentlySilenced) {
                     val exitCount = exitConfirmationCounts.getOrDefault(zone.id, 0) + 1
                     exitConfirmationCounts[zone.id] = exitCount
-                    // Require 2 consecutive confirmed fixes outside, or 1 fix clearly beyond (radius + 8m)
-                    if (exitCount >= 2 || distanceMeters > (effectiveRadius + 8f)) {
+                    // Require two consecutive fixes outside the accuracy-adjusted exit boundary.
+                    if (exitCount >= 2) {
                         restoreZone(zone, location)
                         exitConfirmationCounts.remove(zone.id)
                     }
                 }
+            }
+            else {
+                entryConfirmationCounts.remove(zone.id)
+                exitConfirmationCounts.remove(zone.id)
+                zoneDwellStartTime.remove(zone.id)
             }
             // Note: In the 6m buffer deadband (between radius and radius + 6m),
             // neither enter nor exit is fired, completely eliminating boundary oscillation.
@@ -377,11 +406,15 @@ class RealtimeLocationService : Service() {
             )
             val distanceMeters = results[0]
 
-            if (distanceMeters <= alarm.radius) {
+            if (ProximityPolicy.classify(distanceMeters, alarm.radius, location.accuracy) == ProximityPolicy.Position.INSIDE) {
                 // Device has arrived within the destination perimeter!
                 if (triggeringAlarmIds.add(alarm.id)) {
                     Log.i(TAG, "Arrival detected for TravelAlarm ${alarm.name} ($distanceMeters m <= ${alarm.radius}m). Firing alarm!")
-                    triggerAlarm(alarm)
+                    try {
+                        triggerAlarm(alarm)
+                    } finally {
+                        triggeringAlarmIds.remove(alarm.id)
+                    }
                 }
             }
         }
@@ -427,7 +460,7 @@ class RealtimeLocationService : Service() {
 
     private suspend fun triggerAlarm(alarm: TravelAlarm) {
         Log.d(TAG, "TravelAlarm ${alarm.name} triggered on arrival!")
-        db.travelAlarmDao().updateTriggeredStatus(alarm.id, hasTriggered = true, isArmed = false)
+        if (db.travelAlarmDao().claimTrigger(alarm.id) == 0) return
         geofenceManager.removeTravelAlarmGeofence(alarm.id)
 
         val serviceIntent = Intent(this, AlarmVibrationService::class.java).apply {

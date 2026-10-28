@@ -84,13 +84,9 @@ class SilentZoneApp : Application() {
                 travelAlarmRepository.syncGeofences()
             }
 
-            // Foreground service only requires FINE/COARSE location permission to start
-            if (com.silentzone.location.LocationMonitorController.hasLocationPermission(this@SilentZoneApp)) {
-                com.silentzone.location.TrackingCoordinator.reconcile(
-                    this@SilentZoneApp,
-                    com.silentzone.location.TrackingCoordinator.Reason.APP_START
-                )
-            }
+            // Application.onCreate also runs for background broadcasts. Start location
+            // tracking from the visible activity's permission refresh, not this callback.
+            com.silentzone.location.WatchdogReceiver.scheduleHeartbeat(this@SilentZoneApp)
         }
     }
 }
