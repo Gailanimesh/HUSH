@@ -1,0 +1,202 @@
+{
+ "predictions": [
+  {
+   "description": "ಶ್ರೀ ಬಂಡೆ ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ (ಮೂಲಾ ಉದ್ಭವ ದೆವಿ), Kempabudhi Kere Yeri, No 75, Shri Bande, MahaKali Temple, Brindavan Nagar, Gavipuram Guttahalli, Srinagar, Kempegowda Nagar, Bengaluru, Karnataka, 560019, India",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9487,
+     "lng": 77.5581
+    }
+   },
+   "place_id": "ola-platform:5000177885839",
+   "reference": "5000177885839",
+   "structured_formatting": {
+    "main_text": "ಶ್ರೀ ಬಂಡೆ ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ (ಮೂಲಾ ಉದ್ಭವ ದೆವಿ)",
+    "main_text_matched_substrings": [],
+    "secondary_text": "Kempabudhi Kere Yeri, No 75, Shri Bande, MahaKali Temple, Brindavan Nagar, Gavipuram Guttahalli, Srinagar, Kempegowda Nagar, Bengaluru, Karnataka, 560019, India",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "hindu_temple"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 2346,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "ಶ್ರೀ ಬಂಡೆ ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ (ಮೂಲಾ ಉದ್ಭವ ದೆವಿ)"
+    },
+    {
+     "offset": 46,
+     "value": "Kempabudhi Kere Yeri"
+    },
+    {
+     "offset": 68,
+     "value": "No 75"
+    },
+    {
+     "offset": 75,
+     "value": "Shri Bande"
+    },
+    {
+     "offset": 87,
+     "value": "MahaKali Temple"
+    },
+    {
+     "offset": 104,
+     "value": "Brindavan Nagar"
+    },
+    {
+     "offset": 121,
+     "value": "Gavipuram Guttahalli"
+    },
+    {
+     "offset": 143,
+     "value": "Srinagar"
+    },
+    {
+     "offset": 153,
+     "value": "Kempegowda Nagar"
+    },
+    {
+     "offset": 171,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 182,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 193,
+     "value": "560019"
+    },
+    {
+     "offset": 201,
+     "value": "India"
+    }
+   ]
+  },
+  {
+   "description": "ಶ್ರೀ ಬಂಡೆ ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ, ಸಂಖ್ಯೆ ೭೫, ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ, ಕೆಂಪಾಬುಧಿ ಕೆರೆ ಯೇರಿ, ಗವಿಪುರಂ ಗುಟ್ಟಹಳ್ಳಿ, ಕೆಂಪೇಗೌಡ ನಗರ, ಬೆಂಗಳೂರು, ಕರ್ನಾಟಕ ۵೬೦೦೧೯",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.94874,
+     "lng": 77.55811
+    }
+   },
+   "place_id": "ola-platform:5000044468567",
+   "reference": "5000044468567",
+   "structured_formatting": {
+    "main_text": "ಶ್ರೀ ಬಂಡೆ ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ",
+    "main_text_matched_substrings": [],
+    "secondary_text": "ಸಂಖ್ಯೆ ೭೫, ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ, ಕೆಂಪಾಬುಧಿ ಕೆರೆ ಯೇರಿ, ಗವಿಪುರಂ ಗುಟ್ಟಹಳ್ಳಿ, ಕೆಂಪೇಗೌಡ ನಗರ, ಬೆಂಗಳೂರು, ಕರ್ನಾಟಕ ۵೬೦೦೧೯",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "hindu_temple"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 2342,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "ಶ್ರೀ ಬಂಡೆ ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ"
+    },
+    {
+     "offset": 28,
+     "value": "ಸಂಖ್ಯೆ ೭೫"
+    },
+    {
+     "offset": 10,
+     "value": "ಮಹಾಕಾಳಿ ದೇವಸ್ಥಾನ"
+    },
+    {
+     "offset": 57,
+     "value": "ಕೆಂಪಾಬುಧಿ ಕೆರೆ ಯೇರಿ"
+    },
+    {
+     "offset": 78,
+     "value": "ಗವಿಪುರಂ ಗುಟ್ಟಹಳ್ಳಿ"
+    },
+    {
+     "offset": 98,
+     "value": "ಕೆಂಪೇಗೌಡ ನಗರ"
+    },
+    {
+     "offset": 112,
+     "value": "ಬೆಂಗಳೂರು"
+    },
+    {
+     "offset": 122,
+     "value": "ಕರ್ನಾಟಕ ۵೬೦೦೧೯"
+    }
+   ]
+  },
+  {
+   "description": "ಶ್ರೀ ದೊಡ್ಡ ಗಣಪತಿ ದೇವಸ್ಥಾನ, ೨೩೫, ಬುಲ್ ಟೆಂಪಲ್ ರಸ್ತೆ, ಬಸವನಗುಡಿ, ಬೆಂಗಳೂರು, ಕರ್ನಾಟಕ",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9428,
+     "lng": 77.5681
+    }
+   },
+   "place_id": "ola-platform:5000177766403",
+   "reference": "5000177766403",
+   "structured_formatting": {
+    "main_text": "ಶ್ರೀ ದೊಡ್ಡ ಗಣಪತಿ ದೇವಸ್ಥಾನ",
+    "main_text_matched_substrings": [],
+    "secondary_text": "೨೩೫, ಬುಲ್ ಟೆಂಪಲ್ ರಸ್ತೆ, ಬಸವನಗುಡಿ, ಬೆಂಗಳೂರು, ಕರ್ನಾಟಕ",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "hindu_temple"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 2275,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "ಶ್ರೀ ದೊಡ್ಡ ಗಣಪತಿ ದೇವಸ್ಥಾನ"
+    },
+    {
+     "offset": 27,
+     "value": "೨೩೫"
+    },
+    {
+     "offset": 32,
+     "value": "ಬುಲ್ ಟೆಂಪಲ್ ರಸ್ತೆ"
+    },
+    {
+     "offset": 51,
+     "value": "ಬಸವನಗುಡಿ"
+    },
+    {
+     "offset": 61,
+     "value": "ಬೆಂಗಳೂರು"
+    },
+    {
+     "offset": 71,
+     "value": "ಕರ್ನಾಟಕ"
+    }
+   ]
+  }
+ ],
+ "info_messages": [
+  "out-of-range integer \"limit\", using MAX_SIZE",
+  "Place Address not found for POI with ID : 5000177885839 in requested language: kn"
+ ],
+ "error_message": "",
+ "status": "ok"
+}

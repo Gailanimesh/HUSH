@@ -2,6 +2,7 @@ package com.silentzone.data.places
 
 import android.content.Context
 import android.location.Location
+import com.silentzone.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -130,13 +131,26 @@ class PlacesRepository(
 
         fun create(context: Context): PlacesRepository {
             val appContext = context.applicationContext
+            val (primary, fallback) = providersFor(
+                olaKey = BuildConfig.OLA_MAPS_API_KEY,
+                olaHttp = UrlConnectionHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000, userAgent = USER_AGENT),
+                osmHttp = UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 30_000, userAgent = USER_AGENT)
+            )
             return PlacesRepository(
-                primary = OsmPlacesProvider(
-                    UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 30_000, userAgent = USER_AGENT)
-                ),
-                fallback = null,
+                primary = primary,
+                fallback = fallback,
                 isHidden = { DeletedPlacesStore.isPlaceDeleted(appContext, it.name, it.latitude, it.longitude) }
             )
+        }
+
+        /** Ola first with OpenStreetMap as fallback when a key is set; otherwise OpenStreetMap alone. */
+        internal fun providersFor(
+            olaKey: String,
+            olaHttp: HttpClient,
+            osmHttp: HttpClient
+        ): Pair<PlacesProvider, PlacesProvider?> {
+            val osm = OsmPlacesProvider(osmHttp)
+            return if (olaKey.isNotBlank()) OlaPlacesProvider(olaHttp, olaKey.trim()) to osm else osm to null
         }
     }
 }

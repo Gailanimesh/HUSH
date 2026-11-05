@@ -1,16 +1,34 @@
 package com.silentzone.ui.map
 
-/** Chooses the vector style URL for [HushMap]. Ola styles are added in a later task. */
+import com.silentzone.BuildConfig
+import java.net.URLEncoder
+
+/** Chooses the vector style URL for [HushMap]. */
 object MapStyles {
     // OpenFreeMap's own "dark" style has no POI layers, so tapping businesses would not work.
     // Liberty is used for both themes and recoloured at runtime when dark (see MapDarkTheme).
     private const val LIBERTY = "https://tiles.openfreemap.org/styles/liberty"
 
-    @Suppress("UNUSED_PARAMETER")
-    fun url(useOla: Boolean, dark: Boolean, satellite: Boolean): String = LIBERTY
+    // Ids from Ola's /tiles/vector/v1/styles.json (checked 2026-11-05). Ola has a real dark style.
+    // The satellite style is the only one with a raster imagery source (Ola's "earth" styles are
+    // vector-only); it carries Ola's labels and POI layers over imagery up to zoom 14, India only.
+    // Tiles, sprites and glyphs need the key too: OlaMapAuth adds it to those requests.
+    private const val OLA_STYLES = "https://api.olamaps.io/tiles/vector/v1/styles/"
+    private const val OLA_LIGHT = "default-light-standard"
+    private const val OLA_DARK = "default-dark-standard"
+    private const val OLA_SATELLITE = "default-dark-standard-satellite"
 
-    @Suppress("UNUSED_PARAMETER")
-    fun satelliteAvailable(useOla: Boolean): Boolean = false
+    fun url(useOla: Boolean, dark: Boolean, satellite: Boolean): String {
+        if (!useOla) return LIBERTY
+        val style = when {
+            satellite -> OLA_SATELLITE
+            dark -> OLA_DARK
+            else -> OLA_LIGHT
+        }
+        return "$OLA_STYLES$style/style.json?api_key=${URLEncoder.encode(BuildConfig.OLA_MAPS_API_KEY, "UTF-8")}"
+    }
+
+    fun satelliteAvailable(useOla: Boolean): Boolean = useOla
 
     @Suppress("UNUSED_PARAMETER")
     fun freeFallback(dark: Boolean): String = LIBERTY

@@ -1,0 +1,446 @@
+{
+ "error_message": "",
+ "info_messages": [],
+ "predictions": [
+  {
+   "reference": "5000221909285",
+   "types": [
+    "establishment"
+   ],
+   "matched_substrings": [
+    {
+     "offset": 0,
+     "length": 2
+    },
+    {
+     "offset": 4,
+     "length": 4
+    }
+   ],
+   "distance_meters": 9880,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "St. Mary Crescent English School"
+    },
+    {
+     "offset": 34,
+     "value": "1576"
+    },
+    {
+     "offset": 40,
+     "value": "Royal Meridian Layout"
+    },
+    {
+     "offset": 63,
+     "value": "Begur"
+    },
+    {
+     "offset": 70,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 81,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 92,
+     "value": "560076"
+    },
+    {
+     "offset": 100,
+     "value": "India"
+    }
+   ],
+   "structured_formatting": {
+    "main_text_matched_substrings": [
+     {
+      "offset": 0,
+      "length": 2
+     },
+     {
+      "offset": 4,
+      "length": 4
+     }
+    ],
+    "secondary_text_matched_substrings": [],
+    "secondary_text": "1576, Royal Meridian Layout, Begur, Bengaluru, Karnataka, 560076, India",
+    "main_text": "St. Mary Crescent English School"
+   },
+   "description": "St. Mary Crescent English School, 1576, Royal Meridian Layout, Begur, Bengaluru, Karnataka, 560076, India",
+   "geometry": {
+    "location": {
+     "lng": 77.6218,
+     "lat": 12.8869
+    }
+   },
+   "place_id": "ola-platform:5000221909285",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "reference": "5000036260191",
+   "types": [
+    "school"
+   ],
+   "matched_substrings": [
+    {
+     "offset": 0,
+     "length": 2
+    },
+    {
+     "offset": 50,
+     "length": 2
+    },
+    {
+     "offset": 4,
+     "length": 4
+    }
+   ],
+   "distance_meters": 3006,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "St. Mary's Convent"
+    },
+    {
+     "offset": 20,
+     "value": "Royan Circle"
+    },
+    {
+     "offset": 34,
+     "value": "Sultan Rd"
+    },
+    {
+     "offset": 45,
+     "value": "Near St.Teresa's High School"
+    },
+    {
+     "offset": 75,
+     "value": "Anandapuram"
+    },
+    {
+     "offset": 88,
+     "value": "Chamrajpet"
+    },
+    {
+     "offset": 100,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 111,
+     "value": "Karnataka 560018"
+    }
+   ],
+   "structured_formatting": {
+    "main_text_matched_substrings": [
+     {
+      "offset": 0,
+      "length": 2
+     },
+     {
+      "offset": 4,
+      "length": 4
+     }
+    ],
+    "secondary_text_matched_substrings": [
+     {
+      "offset": 30,
+      "length": 2
+     }
+    ],
+    "secondary_text": "Royan Circle, Sultan Rd, Near St.Teresa's High School, Anandapuram, Chamrajpet, Bengaluru, Karnataka 560018",
+    "main_text": "St. Mary's Convent"
+   },
+   "description": "St. Mary's Convent, Royan Circle, Sultan Rd, Near St.Teresa's High School, Anandapuram, Chamrajpet, Bengaluru, Karnataka 560018",
+   "geometry": {
+    "location": {
+     "lng": 77.568748,
+     "lat": 12.961869
+    }
+   },
+   "place_id": "ola-platform:5000036260191",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "reference": "5000046320768",
+   "types": [
+    "school",
+    "premise",
+    "primary_school"
+   ],
+   "matched_substrings": [
+    {
+     "offset": 0,
+     "length": 2
+    },
+    {
+     "offset": 80,
+     "length": 2
+    },
+    {
+     "offset": 4,
+     "length": 4
+    }
+   ],
+   "distance_meters": 18445,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "St. Mary English High School"
+    },
+    {
+     "offset": 30,
+     "value": "Hebbagodi"
+    },
+    {
+     "offset": 41,
+     "value": "Beside Sai Baba Temple"
+    },
+    {
+     "offset": 65,
+     "value": "Bommasandra"
+    },
+    {
+     "offset": 78,
+     "value": "Post"
+    },
+    {
+     "offset": 84,
+     "value": "Electronic City"
+    },
+    {
+     "offset": 101,
+     "value": "Anekal"
+    },
+    {
+     "offset": 65,
+     "value": "Bommasandra"
+    },
+    {
+     "offset": 122,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 133,
+     "value": "560099"
+    },
+    {
+     "offset": 141,
+     "value": "India"
+    }
+   ],
+   "structured_formatting": {
+    "main_text_matched_substrings": [
+     {
+      "offset": 0,
+      "length": 2
+     },
+     {
+      "offset": 4,
+      "length": 4
+     }
+    ],
+    "secondary_text_matched_substrings": [
+     {
+      "offset": 50,
+      "length": 2
+     }
+    ],
+    "secondary_text": "Hebbagodi, Beside Sai Baba Temple, Bommasandra, Post, Electronic City, Anekal, Bommasandra, Karnataka, 560099, India",
+    "main_text": "St. Mary English High School"
+   },
+   "description": "St. Mary English High School, Hebbagodi, Beside Sai Baba Temple, Bommasandra, Post, Electronic City, Anekal, Bommasandra, Karnataka, 560099, India",
+   "geometry": {
+    "location": {
+     "lng": 77.6785,
+     "lat": 12.8275
+    }
+   },
+   "place_id": "ola-platform:5000046320768",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "reference": "5000176731855",
+   "types": [
+    "food",
+    "restaurant"
+   ],
+   "matched_substrings": [
+    {
+     "offset": 0,
+     "length": 2
+    },
+    {
+     "offset": 3,
+     "length": 4
+    }
+   ],
+   "distance_meters": 5643,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "St Mary Shop"
+    },
+    {
+     "offset": 14,
+     "value": "Sathya Nagar"
+    },
+    {
+     "offset": 28,
+     "value": "Maruthi Sevanagar"
+    },
+    {
+     "offset": 47,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 58,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 69,
+     "value": "560033"
+    },
+    {
+     "offset": 77,
+     "value": "India"
+    }
+   ],
+   "structured_formatting": {
+    "main_text_matched_substrings": [
+     {
+      "offset": 0,
+      "length": 2
+     },
+     {
+      "offset": 3,
+      "length": 4
+     }
+    ],
+    "secondary_text_matched_substrings": [],
+    "secondary_text": "Sathya Nagar, Maruthi Sevanagar, Bengaluru, Karnataka, 560033, India",
+    "main_text": "St Mary Shop"
+   },
+   "description": "St Mary Shop, Sathya Nagar, Maruthi Sevanagar, Bengaluru, Karnataka, 560033, India",
+   "geometry": {
+    "location": {
+     "lng": 77.6385,
+     "lat": 12.9988
+    }
+   },
+   "place_id": "ola-platform:5000176731855",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "reference": "5000036260259",
+   "types": [
+    "hospital"
+   ],
+   "matched_substrings": [
+    {
+     "offset": 0,
+     "length": 2
+    },
+    {
+     "offset": 35,
+     "length": 2
+    },
+    {
+     "offset": 4,
+     "length": 4
+    },
+    {
+     "offset": 39,
+     "length": 4
+    }
+   ],
+   "distance_meters": 2905,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "St. Mary's Hospital"
+    },
+    {
+     "offset": 21,
+     "value": "Royan Circle"
+    },
+    {
+     "offset": 0,
+     "value": "St. Mary's Hospital"
+    },
+    {
+     "offset": 56,
+     "value": "Sultan Rd"
+    },
+    {
+     "offset": 67,
+     "value": "Anandapuram"
+    },
+    {
+     "offset": 80,
+     "value": "New Tharagupet"
+    },
+    {
+     "offset": 96,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 107,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 118,
+     "value": "560002"
+    },
+    {
+     "offset": 126,
+     "value": "India"
+    }
+   ],
+   "structured_formatting": {
+    "main_text_matched_substrings": [
+     {
+      "offset": 0,
+      "length": 2
+     },
+     {
+      "offset": 4,
+      "length": 4
+     }
+    ],
+    "secondary_text_matched_substrings": [
+     {
+      "offset": 14,
+      "length": 2
+     },
+     {
+      "offset": 18,
+      "length": 4
+     }
+    ],
+    "secondary_text": "Royan Circle, St. Mary's Hospital, Sultan Rd, Anandapuram, New Tharagupet, Bengaluru, Karnataka, 560002, India",
+    "main_text": "St. Mary's Hospital"
+   },
+   "description": "St. Mary's Hospital, Royan Circle, St. Mary's Hospital, Sultan Rd, Anandapuram, New Tharagupet, Bengaluru, Karnataka, 560002, India",
+   "geometry": {
+    "location": {
+     "lng": 77.5697,
+     "lat": 12.962
+    }
+   },
+   "place_id": "ola-platform:5000036260259",
+   "layer": [
+    "venue"
+   ]
+  }
+ ],
+ "status": "ok"
+}

@@ -1,0 +1,537 @@
+{
+ "error_message": "",
+ "info_messages": [],
+ "results": [
+  {
+   "formatted_address": "Karnataka Royal Candles, Bowring And Lady Curzon Hospitals, Lady Curzon Road, Tasker Town, Shivajinagar, Bengaluru, Bangalore North, Bengaluru Urban, Karnataka, 560051, India",
+   "types": [
+    "grocery_or_supermarket"
+   ],
+   "distance_meters": 20,
+   "name": "Karnataka Royal Candles",
+   "geometry": {
+    "viewport": {
+     "southwest": {
+      "lng": 77.60343636149783,
+      "lat": 12.982574358602232
+     },
+     "northeast": {
+      "lng": 77.60601763850217,
+      "lat": 12.985089641397767
+     }
+    },
+    "location": {
+     "lng": 77.604727,
+     "lat": 12.983832
+    },
+    "location_type": "approximate"
+   },
+   "address_components": [
+    {
+     "types": [
+      "country"
+     ],
+     "short_name": "India",
+     "long_name": "India"
+    },
+    {
+     "types": [
+      "administrative_area_level_1"
+     ],
+     "short_name": "Karnataka",
+     "long_name": "Karnataka"
+    },
+    {
+     "types": [
+      "administrative_area_level_2"
+     ],
+     "short_name": "Bengaluru Urban",
+     "long_name": "Bengaluru Urban"
+    },
+    {
+     "types": [
+      "administrative_area_level_3"
+     ],
+     "short_name": "Bengaluru North",
+     "long_name": "Bengaluru North"
+    },
+    {
+     "types": [
+      "locality"
+     ],
+     "short_name": "Bengaluru",
+     "long_name": "Bengaluru"
+    },
+    {
+     "types": [
+      "sublocality"
+     ],
+     "short_name": "Shivaji Nagar",
+     "long_name": "Shivaji Nagar"
+    },
+    {
+     "types": [
+      "neighborhood"
+     ],
+     "short_name": "Tasker Town",
+     "long_name": "Tasker Town"
+    },
+    {
+     "types": [
+      "sublocality_level_3"
+     ],
+     "short_name": "Bowring and Lady Curzon Hospitals",
+     "long_name": "Bowring and Lady Curzon Hospitals"
+    },
+    {
+     "types": [
+      "postal_code"
+     ],
+     "short_name": "560051",
+     "long_name": "560051"
+    },
+    {
+     "types": [
+      "street_address"
+     ],
+     "short_name": "Lady Curzon Road",
+     "long_name": "Lady Curzon Road"
+    }
+   ],
+   "plus_code": {
+    "compound_code": "NA",
+    "global_code": "NA"
+   },
+   "place_id": "ola-platform:5000063364025",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "formatted_address": "Mr MD Tarik Clothes Shop, Church Bangalore, No 65/8, 5th Main, Near Shivajinagar, Shivaji Nagar, Bengaluru, Karnataka, 560051, India",
+   "types": [
+    "store"
+   ],
+   "distance_meters": 25,
+   "name": "Mr MD Tarik Clothes Shop",
+   "geometry": {
+    "viewport": {
+     "southwest": {
+      "lng": 77.60340936114464,
+      "lat": 12.982642358602233
+     },
+     "northeast": {
+      "lng": 77.60599063885535,
+      "lat": 12.985157641397768
+     }
+    },
+    "location": {
+     "lng": 77.6047,
+     "lat": 12.9839
+    },
+    "location_type": "approximate"
+   },
+   "address_components": [
+    {
+     "types": [
+      "country"
+     ],
+     "short_name": "India",
+     "long_name": "India"
+    },
+    {
+     "types": [
+      "administrative_area_level_1"
+     ],
+     "short_name": "Karnataka",
+     "long_name": "Karnataka"
+    },
+    {
+     "types": [
+      "administrative_area_level_2"
+     ],
+     "short_name": "Bengaluru Urban",
+     "long_name": "Bengaluru Urban"
+    },
+    {
+     "types": [
+      "administrative_area_level_3"
+     ],
+     "short_name": "Bengaluru North",
+     "long_name": "Bengaluru North"
+    },
+    {
+     "types": [
+      "locality"
+     ],
+     "short_name": "Bengaluru",
+     "long_name": "Bengaluru"
+    },
+    {
+     "types": [
+      "sublocality"
+     ],
+     "short_name": "Shivaji Nagar",
+     "long_name": "Shivaji Nagar"
+    },
+    {
+     "types": [
+      "neighborhood"
+     ],
+     "short_name": "Tasker Town",
+     "long_name": "Tasker Town"
+    },
+    {
+     "types": [
+      "sublocality_level_3"
+     ],
+     "short_name": "Bowring and Lady Curzon Hospitals",
+     "long_name": "Bowring and Lady Curzon Hospitals"
+    },
+    {
+     "types": [
+      "postal_code"
+     ],
+     "short_name": "560051",
+     "long_name": "560051"
+    },
+    {
+     "types": [
+      "street_address"
+     ],
+     "short_name": "Lady Curzon Road",
+     "long_name": "Lady Curzon Road"
+    }
+   ],
+   "plus_code": {
+    "compound_code": "NA",
+    "global_code": "NA"
+   },
+   "place_id": "ola-platform:5000062491483",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "formatted_address": "ETP Plant, Shivaji Nagar, Bengaluru, Karnataka, 560051, India",
+   "types": [
+    "street_address",
+    "premise"
+   ],
+   "distance_meters": 25,
+   "name": "ETP Plant",
+   "geometry": {
+    "viewport": {
+     "southwest": {
+      "lng": 77.60340936114464,
+      "lat": 12.982642358602233
+     },
+     "northeast": {
+      "lng": 77.60599063885535,
+      "lat": 12.985157641397768
+     }
+    },
+    "location": {
+     "lng": 77.6047,
+     "lat": 12.9839
+    },
+    "location_type": "range_interpolated"
+   },
+   "address_components": [
+    {
+     "types": [
+      "country"
+     ],
+     "short_name": "India",
+     "long_name": "India"
+    },
+    {
+     "types": [
+      "administrative_area_level_1"
+     ],
+     "short_name": "Karnataka",
+     "long_name": "Karnataka"
+    },
+    {
+     "types": [
+      "administrative_area_level_2"
+     ],
+     "short_name": "Bengaluru Urban",
+     "long_name": "Bengaluru Urban"
+    },
+    {
+     "types": [
+      "administrative_area_level_3"
+     ],
+     "short_name": "Bengaluru North",
+     "long_name": "Bengaluru North"
+    },
+    {
+     "types": [
+      "locality"
+     ],
+     "short_name": "Bengaluru",
+     "long_name": "Bengaluru"
+    },
+    {
+     "types": [
+      "sublocality"
+     ],
+     "short_name": "Shivaji Nagar",
+     "long_name": "Shivaji Nagar"
+    },
+    {
+     "types": [
+      "neighborhood"
+     ],
+     "short_name": "Tasker Town",
+     "long_name": "Tasker Town"
+    },
+    {
+     "types": [
+      "sublocality_level_3"
+     ],
+     "short_name": "Bowring and Lady Curzon Hospitals",
+     "long_name": "Bowring and Lady Curzon Hospitals"
+    },
+    {
+     "types": [
+      "postal_code"
+     ],
+     "short_name": "560051",
+     "long_name": "560051"
+    },
+    {
+     "types": [
+      "street_address"
+     ],
+     "short_name": "Lady Curzon Road",
+     "long_name": "Lady Curzon Road"
+    }
+   ],
+   "plus_code": {
+    "compound_code": "NA",
+    "global_code": "NA"
+   },
+   "place_id": "ola-platform:5000050452236",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "formatted_address": "Bowring And Lady Curzon Hospital Mortuary, Shivaji Nagar, Bengaluru, Karnataka, 560051, India",
+   "types": [
+    "establishment"
+   ],
+   "distance_meters": 34,
+   "name": "Bowring And Lady Curzon Hospital Mortuary",
+   "geometry": {
+    "viewport": {
+     "southwest": {
+      "lng": 77.60360936166403,
+      "lat": 12.982542358602233
+     },
+     "northeast": {
+      "lng": 77.60619063833597,
+      "lat": 12.985057641397768
+     }
+    },
+    "location": {
+     "lng": 77.6049,
+     "lat": 12.9838
+    },
+    "location_type": "rooftop"
+   },
+   "address_components": [
+    {
+     "types": [
+      "country"
+     ],
+     "short_name": "India",
+     "long_name": "India"
+    },
+    {
+     "types": [
+      "administrative_area_level_1"
+     ],
+     "short_name": "Karnataka",
+     "long_name": "Karnataka"
+    },
+    {
+     "types": [
+      "administrative_area_level_2"
+     ],
+     "short_name": "Bengaluru Urban",
+     "long_name": "Bengaluru Urban"
+    },
+    {
+     "types": [
+      "administrative_area_level_3"
+     ],
+     "short_name": "Bengaluru North",
+     "long_name": "Bengaluru North"
+    },
+    {
+     "types": [
+      "locality"
+     ],
+     "short_name": "Bengaluru",
+     "long_name": "Bengaluru"
+    },
+    {
+     "types": [
+      "sublocality"
+     ],
+     "short_name": "Shivaji Nagar",
+     "long_name": "Shivaji Nagar"
+    },
+    {
+     "types": [
+      "neighborhood"
+     ],
+     "short_name": "Tasker Town",
+     "long_name": "Tasker Town"
+    },
+    {
+     "types": [
+      "sublocality_level_3"
+     ],
+     "short_name": "Bowring and Lady Curzon Hospitals",
+     "long_name": "Bowring and Lady Curzon Hospitals"
+    },
+    {
+     "types": [
+      "postal_code"
+     ],
+     "short_name": "560051",
+     "long_name": "560051"
+    },
+    {
+     "types": [
+      "street_address"
+     ],
+     "short_name": "Lady Curzon Road",
+     "long_name": "Lady Curzon Road"
+    }
+   ],
+   "plus_code": {
+    "compound_code": "NA",
+    "global_code": "NA"
+   },
+   "place_id": "ola-platform:5000329861200",
+   "layer": [
+    "venue"
+   ]
+  },
+  {
+   "formatted_address": "Asqaw Garment, No53, 10th Main Rd, Austiown, Bengaluru, Karnataka, 560051, India",
+   "types": [
+    "clothing_store"
+   ],
+   "distance_meters": 34,
+   "name": "Asqaw Garment",
+   "geometry": {
+    "viewport": {
+     "southwest": {
+      "lng": 77.60360936166403,
+      "lat": 12.982542358602233
+     },
+     "northeast": {
+      "lng": 77.60619063833597,
+      "lat": 12.985057641397768
+     }
+    },
+    "location": {
+     "lng": 77.6049,
+     "lat": 12.9838
+    },
+    "location_type": "approximate"
+   },
+   "address_components": [
+    {
+     "types": [
+      "country"
+     ],
+     "short_name": "India",
+     "long_name": "India"
+    },
+    {
+     "types": [
+      "administrative_area_level_1"
+     ],
+     "short_name": "Karnataka",
+     "long_name": "Karnataka"
+    },
+    {
+     "types": [
+      "administrative_area_level_2"
+     ],
+     "short_name": "Bengaluru Urban",
+     "long_name": "Bengaluru Urban"
+    },
+    {
+     "types": [
+      "administrative_area_level_3"
+     ],
+     "short_name": "Bengaluru North",
+     "long_name": "Bengaluru North"
+    },
+    {
+     "types": [
+      "locality"
+     ],
+     "short_name": "Bengaluru",
+     "long_name": "Bengaluru"
+    },
+    {
+     "types": [
+      "sublocality"
+     ],
+     "short_name": "Shivaji Nagar",
+     "long_name": "Shivaji Nagar"
+    },
+    {
+     "types": [
+      "neighborhood"
+     ],
+     "short_name": "Tasker Town",
+     "long_name": "Tasker Town"
+    },
+    {
+     "types": [
+      "sublocality_level_3"
+     ],
+     "short_name": "Bowring and Lady Curzon Hospitals",
+     "long_name": "Bowring and Lady Curzon Hospitals"
+    },
+    {
+     "types": [
+      "postal_code"
+     ],
+     "short_name": "560051",
+     "long_name": "560051"
+    },
+    {
+     "types": [
+      "street_address"
+     ],
+     "short_name": "Lady Curzon Road",
+     "long_name": "Lady Curzon Road"
+    }
+   ],
+   "plus_code": {
+    "compound_code": "NA",
+    "global_code": "NA"
+   },
+   "place_id": "ola-platform:5000048356033",
+   "layer": [
+    "venue"
+   ]
+  }
+ ],
+ "plus_code": {
+  "compound_code": "NA",
+  "global_code": "NA"
+ },
+ "status": "ok"
+}

@@ -20,34 +20,51 @@ object PlaceCategories {
         CategoryRule.CATEGORY_CAFE to listOf("[\"amenity\"=\"cafe\"]")
     )
 
-    // Provisional: adjusted against Ola's live responses in a later task.
+    // Checked against Ola's live nearbysearch on 2026-11-05: every type here is accepted, and
+    // `types` is an OR list. Ola rejects (HTTP 400) corporate_office, coworking_space, office,
+    // college, clinic, theater/theatre, cinema, temple, gurudwara, jain_temple, buddhist_temple and
+    // coffee_shop; Jain temples and gurudwaras come back as plain place_of_worship. Ola has no
+    // generic office type: office buildings and coworking spaces (WeWork, Awfis) are filed under
+    // real_estate_agency.
     private val olaTypeTable: Map<String, List<String>> = mapOf(
         CategoryRule.CATEGORY_WORSHIP to listOf(
             "place_of_worship", "hindu_temple", "church", "mosque", "synagogue"
         ),
         CategoryRule.CATEGORY_THEATER to listOf("movie_theater"),
         CategoryRule.CATEGORY_LIBRARY to listOf("library"),
-        CategoryRule.CATEGORY_OFFICE to listOf("corporate_office", "coworking_space"),
-        CategoryRule.CATEGORY_COLLEGE to listOf("university", "school", "secondary_school"),
+        CategoryRule.CATEGORY_OFFICE to listOf(
+            "real_estate_agency", "local_government_office", "embassy", "lawyer", "insurance_agency",
+            "finance", "accounting"
+        ),
+        CategoryRule.CATEGORY_COLLEGE to listOf("university", "school", "primary_school", "secondary_school"),
         CategoryRule.CATEGORY_HEALTHCARE to listOf("hospital", "doctor"),
         CategoryRule.CATEGORY_CAFE to listOf("cafe")
     )
 
-    private val olaLabels: Map<String, Match> = mapOf(
-        "place_of_worship" to Match(CategoryRule.CATEGORY_WORSHIP, "Place of worship"),
+    // Most specific first. Ola's own order is not useful (["place_of_worship", "hindu_temple"],
+    // ["doctor", "health", "hospital"]), so the label comes from this order, not theirs.
+    // Ola tags clinics doctor+health+hospital and real hospitals hospital alone.
+    private val olaLabels: List<Pair<String, Match>> = listOf(
         "hindu_temple" to Match(CategoryRule.CATEGORY_WORSHIP, "Hindu temple"),
         "church" to Match(CategoryRule.CATEGORY_WORSHIP, "Church"),
         "mosque" to Match(CategoryRule.CATEGORY_WORSHIP, "Mosque"),
         "synagogue" to Match(CategoryRule.CATEGORY_WORSHIP, "Synagogue"),
+        "place_of_worship" to Match(CategoryRule.CATEGORY_WORSHIP, "Place of worship"),
         "movie_theater" to Match(CategoryRule.CATEGORY_THEATER, "Cinema"),
         "library" to Match(CategoryRule.CATEGORY_LIBRARY, "Library"),
-        "corporate_office" to Match(CategoryRule.CATEGORY_OFFICE, "Office"),
-        "coworking_space" to Match(CategoryRule.CATEGORY_OFFICE, "Coworking space"),
+        "real_estate_agency" to Match(CategoryRule.CATEGORY_OFFICE, "Office building"),
+        "local_government_office" to Match(CategoryRule.CATEGORY_OFFICE, "Government office"),
+        "embassy" to Match(CategoryRule.CATEGORY_OFFICE, "Embassy or consulate"),
+        "lawyer" to Match(CategoryRule.CATEGORY_OFFICE, "Law office"),
+        "insurance_agency" to Match(CategoryRule.CATEGORY_OFFICE, "Insurance office"),
+        "finance" to Match(CategoryRule.CATEGORY_OFFICE, "Finance office"),
+        "accounting" to Match(CategoryRule.CATEGORY_OFFICE, "Office"),
         "university" to Match(CategoryRule.CATEGORY_COLLEGE, "University"),
-        "school" to Match(CategoryRule.CATEGORY_COLLEGE, "School"),
         "secondary_school" to Match(CategoryRule.CATEGORY_COLLEGE, "School"),
-        "hospital" to Match(CategoryRule.CATEGORY_HEALTHCARE, "Hospital"),
+        "primary_school" to Match(CategoryRule.CATEGORY_COLLEGE, "School"),
+        "school" to Match(CategoryRule.CATEGORY_COLLEGE, "School"),
         "doctor" to Match(CategoryRule.CATEGORY_HEALTHCARE, "Clinic"),
+        "hospital" to Match(CategoryRule.CATEGORY_HEALTHCARE, "Hospital"),
         "cafe" to Match(CategoryRule.CATEGORY_CAFE, "Café")
     )
 
@@ -84,9 +101,17 @@ object PlaceCategories {
         }
     }
 
-    /** Returns the first Ola type (in the given order) that maps to a Hush category. */
-    fun fromOlaTypes(types: List<String>): Match? =
-        types.firstNotNullOfOrNull { olaLabels[it] }
+    /**
+     * The most specific Hush match among Ola's [types], whatever order Ola lists them in.
+     * With [within], only matches in that category count (a Nearby query asks for one category).
+     */
+    fun fromOlaTypes(types: List<String>, within: String? = null): Match? {
+        if (types.isEmpty()) return null
+        val present = types.toSet()
+        return olaLabels.firstOrNull { (type, match) ->
+            type in present && (within == null || match.category == within)
+        }?.second
+    }
 
     fun osmSelectors(category: String): List<String> = osmSelectorTable[category].orEmpty()
 

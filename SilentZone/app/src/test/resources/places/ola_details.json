@@ -1,0 +1,147 @@
+{
+ "html_attributions": [],
+ "result": {
+  "address_components": [
+   {
+    "long_name": "India",
+    "short_name": "India",
+    "types": [
+     "country"
+    ]
+   },
+   {
+    "long_name": "Karnataka",
+    "short_name": "Karnataka",
+    "types": [
+     "administrative_area_level_1"
+    ]
+   },
+   {
+    "long_name": "Bengaluru Urban",
+    "short_name": "Bengaluru Urban",
+    "types": [
+     "administrative_area_level_2"
+    ]
+   },
+   {
+    "long_name": "Bengaluru North",
+    "short_name": "Bengaluru North",
+    "types": [
+     "administrative_area_level_3"
+    ]
+   },
+   {
+    "long_name": "Bengaluru",
+    "short_name": "Bengaluru",
+    "types": [
+     "locality"
+    ]
+   },
+   {
+    "long_name": "Nagartapete",
+    "short_name": "Nagartapete",
+    "types": [
+     "postal_town"
+    ]
+   },
+   {
+    "long_name": "Dodpete",
+    "short_name": "Dodpete",
+    "types": [
+     "sublocality"
+    ]
+   },
+   {
+    "long_name": "Dharmaraya Swamy Temple",
+    "short_name": "Dharmaraya Swamy Temple",
+    "types": [
+     "sublocality_level_1"
+    ]
+   },
+   {
+    "long_name": "560002",
+    "short_name": "560002",
+    "types": [
+     "postal_code"
+    ]
+   }
+  ],
+  "formatted_address": "Shri Dharmaraya Swamy Temple, 1041 1st Cross, Nagarathpet Main Rd, Thigalarpet, Ganigarpet, Nagarathpete, Bengaluru, Karnataka, 560002, India",
+  "geometry": {
+   "location": {
+    "lat": 12.9655,
+    "lng": 77.5834
+   },
+   "viewport": {
+    "northeast": {
+     "lat": 12.966757641397768,
+     "lng": 77.5846905433622
+    },
+    "southwest": {
+     "lat": 12.964242358602233,
+     "lng": 77.5821094566378
+    }
+   }
+  },
+  "place_id": "ola-platform:5000213883645",
+  "reference": "5000213883645",
+  "name": "Shri Dharmaraya Swamy Temple",
+  "types": [
+   "place_of_worship",
+   "hindu_temple"
+  ],
+  "layer": [
+   "venue"
+  ],
+  "icon": "NA",
+  "icon_background_color": "#AC6F50",
+  "icon_mask_base_uri": "https://placeicons.olamaps.io/place_icons/religious_place.png",
+  "business_status": "NA",
+  "formatted_phone_number": "NA",
+  "international_phone_number": "NA",
+  "opening_hours": {
+   "open_now": false,
+   "periods": [
+    {
+     "close": {
+      "day": 0,
+      "time": "NA"
+     },
+     "open": {
+      "day": 0,
+      "time": "NA"
+     }
+    }
+   ],
+   "weekday_text": []
+  },
+  "plus_code": {
+   "compound_code": "NA",
+   "global_code": "NA"
+  },
+  "rating": 0,
+  "reviews": [
+   {
+    "author_name": "NA",
+    "author_url": "NA",
+    "language": "en",
+    "profile_photo_url": "NA",
+    "rating": 0,
+    "relative_time_description": "NA",
+    "text": "NA",
+    "time": 0
+   }
+  ],
+  "url": "NA",
+  "user_ratings_total": 0,
+  "utc_offset": 0,
+  "vicinity": "NA",
+  "website": "NA",
+  "price_level": "NA",
+  "photos": [],
+  "adr_address": "NA"
+ },
+ "info_messages": [],
+ "error_message": "",
+ "status": "ok"
+}

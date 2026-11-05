@@ -32,4 +32,38 @@ class MapStylesTest {
     fun lightAndDarkShareLibertyBase() {
         assertEquals(MapStyles.freeFallback(false), MapStyles.freeFallback(true))
     }
+
+    // Ola URLs carry the real BuildConfig key: only assertTrue/assertFalse here, so a failure
+    // never prints a URL into the test report.
+    @Test
+    fun olaStylesCarryKeyAndDifferByTheme() {
+        val light = MapStyles.url(useOla = true, dark = false, satellite = false)
+        val dark = MapStyles.url(useOla = true, dark = true, satellite = false)
+        assertTrue(light != dark)
+        for (url in listOf(light, dark)) {
+            assertTrue(url.startsWith(OLA_STYLES))
+            assertTrue(url.contains("/style.json?"))
+            assertTrue(url.contains("api_key="))
+        }
+    }
+
+    @Test
+    fun satelliteAvailabilityMatchesOla() {
+        assertTrue(MapStyles.satelliteAvailable(true))
+        assertFalse(MapStyles.satelliteAvailable(false))
+
+        val satellite = MapStyles.url(useOla = true, dark = false, satellite = true)
+        assertTrue(satellite.startsWith(OLA_STYLES))
+        assertTrue(satellite.contains("api_key="))
+        assertTrue(satellite != MapStyles.url(useOla = true, dark = false, satellite = false))
+        assertTrue(satellite != MapStyles.url(useOla = true, dark = true, satellite = false))
+        // Imagery has no theme.
+        assertTrue(satellite == MapStyles.url(useOla = true, dark = true, satellite = true))
+        // Without Ola there is no satellite source; the free style is used.
+        assertTrue(MapStyles.url(useOla = false, dark = false, satellite = true).startsWith("https://tiles.openfreemap.org/styles/"))
+    }
+
+    private companion object {
+        const val OLA_STYLES = "https://api.olamaps.io/tiles/vector/v1/styles/"
+    }
 }

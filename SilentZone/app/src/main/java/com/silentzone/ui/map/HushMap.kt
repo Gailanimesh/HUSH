@@ -50,7 +50,12 @@ import kotlin.math.cos
 private const val RADIUS_SOURCE = "hush-radius-src"
 private const val RADIUS_FILL = "hush-radius-fill"
 private const val RADIUS_LINE = "hush-radius-line"
-private val POI_LAYERS = arrayOf("poi_r1", "poi_r7", "poi_r20", "poi_transit")
+// Point-label layers that can be tapped: OpenFreeMap Liberty, then Ola's default styles (light,
+// dark and satellite share these ids). Ids missing from the loaded style are ignored by MapLibre.
+private val POI_LAYERS = arrayOf(
+    "poi_r1", "poi_r7", "poi_r20", "poi_transit",
+    "poi", "poi_tbt", "poi_bus", "poi_railway", "poi_metro", "poi_monorail", "poi_airport"
+)
 
 /**
  * MapLibre vector map. [camera]/[zoom] move the map only when they differ from what the map last

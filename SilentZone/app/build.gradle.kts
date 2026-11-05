@@ -14,6 +14,14 @@ val keystoreProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+// Ola Maps key from local.properties (git-ignored). Empty means "use the free OpenStreetMap
+// fallback", which is a supported configuration.
+val olaMapsApiKey: String = Properties().run {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+    getProperty("OLA_MAPS_API_KEY")?.trim().orEmpty()
+}
+
 android {
     namespace = "com.silentzone"
     compileSdk = 35
@@ -26,6 +34,11 @@ android {
         versionName = "1.1.0"
 
         buildConfigField("String", "CONTACT_URL", "\"https://github.com/Gailanimesh/personal-projects\"")
+        buildConfigField(
+            "String",
+            "OLA_MAPS_API_KEY",
+            "\"${olaMapsApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -107,6 +120,9 @@ dependencies {
 
     // Vector map (MapLibre)
     implementation("org.maplibre.gl:android-sdk:11.8.0")
+    // MapLibre's own HTTP stack (runtime-only in its POM). Compiled against here to add the Ola
+    // key to tile, sprite and glyph requests; same version MapLibre ships with.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Testing
     testImplementation("junit:junit:4.13.2")
