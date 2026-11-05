@@ -1,0 +1,5 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.6030,12.9833]},"properties":{"osm_id":111,"osm_type":"W","osm_key":"amenity","osm_value":"place_of_worship","name":"St. Mary's Basilica","district":"Shivajinagar","city":"Bengaluru","state":"Karnataka"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.6100,12.9900]},"properties":{"osm_id":222,"osm_type":"N","osm_key":"amenity","osm_value":"school","name":"St Mary's School","city":"Bengaluru","state":"Karnataka"}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[77.6200,12.9950]},"properties":{"osm_id":333,"osm_type":"N","osm_key":"place","osm_value":"locality","state":"Karnataka"}}
+]}
