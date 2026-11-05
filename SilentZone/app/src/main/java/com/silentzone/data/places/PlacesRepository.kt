@@ -10,8 +10,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -70,20 +73,36 @@ class PlacesRepository(
 
     /**
      * Under Ola, both providers are asked at once and their answers merged (Ola's autocomplete
-     * misses landmarks Photon finds); either one failing still leaves the other's answers.
+     * misses landmarks Photon finds). Ola answers in well under a second and Photon takes several,
+     * so whichever answers first is shown at once, then the merged list when the other answers.
+     * Either one failing still leaves the other's answers; when both fail, Ola's failure is thrown.
      */
-    suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
+    fun suggestions(query: String, near: GeoPoint?): Flow<List<Suggestion>> {
         val backup = fallback
-        if (!usingOla || backup == null) return withFallback { it.suggest(query, near) }
-        val (fromPrimary, fromBackup) = coroutineScope {
+        if (!usingOla || backup == null) return flow { emit(withFallback { it.suggest(query, near) }) }
+        return channelFlow {
             val primaryCall = async { attempt { primary.suggest(query, near) } }
             val backupCall = async { attempt { backup.suggest(query, near) } }
-            primaryCall.await() to backupCall.await()
+            val primaryFirst = select<Boolean> {
+                primaryCall.onAwait { true }
+                backupCall.onAwait { false }
+            }
+            val first = (if (primaryFirst) primaryCall else backupCall).await()
+            first.onSuccess { send(mergeSuggestions(it, near)) }
+            val second = (if (primaryFirst) backupCall else primaryCall).await()
+            when {
+                // Ola's list goes first so its copy of a venue both found is the one kept.
+                first.isSuccess && second.isSuccess ->
+                    send(mergeSuggestions(primaryCall.await().getOrThrow() + backupCall.await().getOrThrow(), near))
+                second.isSuccess -> send(mergeSuggestions(second.getOrThrow(), near))
+                first.isFailure -> throw primaryCall.await().exceptionOrNull()!!
+                // The first side answered and the second failed: its list stands.
+            }
         }
-        val primaryFailure = fromPrimary.exceptionOrNull()
-        if (primaryFailure != null && fromBackup.isFailure) throw primaryFailure
-        return mergeSuggestions(fromPrimary.getOrDefault(emptyList()) + fromBackup.getOrDefault(emptyList()), near)
     }
+
+    /** The full list [suggestions] ends with. */
+    suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> = suggestions(query, near).last()
 
     suspend fun resolve(s: Suggestion): Place? = withFallback { it.resolve(s) }
 

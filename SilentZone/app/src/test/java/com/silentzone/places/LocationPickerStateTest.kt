@@ -41,11 +41,12 @@ class LocationPickerStateTest {
         Place(id = "osm:$name", name = name, category = null, typeLabel = type, area = area, latitude = at.latitude, longitude = at.longitude)
 
     /** Records every call with the virtual time it was made; delays finish even if the caller moved on. */
-    private class FakeProvider(private val now: () -> Long) : PlacesProvider {
-        override val id: String = "osm"
+    private class FakeProvider(override val id: String = "osm", private val now: () -> Long) : PlacesProvider {
         val suggestCalls = mutableListOf<Pair<String, Long>>()
         val placeAtCalls = mutableListOf<Pair<GeoPoint, Long>>()
         var suggestDelay: (String) -> Long = { 0L }
+        var suggestResult: (String) -> List<Suggestion> = { listOf(Suggestion("id-$it", it, "Area of $it", 12.95, 77.6)) }
+        var suggestFails: (String) -> Boolean = { false }
         var placeAtDelay: (GeoPoint) -> Long = { 0L }
         var placeAtResult: (GeoPoint) -> Place? = { null }
         var placeAtFails = false
@@ -56,7 +57,8 @@ class LocationPickerStateTest {
         override suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
             suggestCalls += query to now()
             settle(suggestDelay(query))
-            return listOf(Suggestion("id-$query", query, "Area of $query", 12.95, 77.6))
+            if (suggestFails(query)) throw PlacesException(PlacesException.Kind.UNAVAILABLE)
+            return suggestResult(query)
         }
 
         override suspend fun resolve(suggestion: Suggestion): Place? = resolveResult(suggestion)
@@ -74,7 +76,7 @@ class LocationPickerStateTest {
         }
     }
 
-    private fun TestScope.fake() = FakeProvider { testScheduler.currentTime }
+    private fun TestScope.fake(id: String = "osm") = FakeProvider(id) { testScheduler.currentTime }
 
     // The state runs on the test scope itself (not backgroundScope) so advanceUntilIdle drives its
     // debounces and lookups in virtual time.
@@ -84,9 +86,10 @@ class LocationPickerStateTest {
         initial: GeoPoint? = null,
         initialName: String = "",
         initialRadius: Float = 150f,
-        range: ClosedFloatingPointRange<Float> = 100f..1000f
+        range: ClosedFloatingPointRange<Float> = 100f..1000f,
+        fallback: FakeProvider? = null
     ) = LocationPickerState(
-        repo = PlacesRepository(primary = provider, fallback = null, mergeDispatcher = StandardTestDispatcher(testScheduler)),
+        repo = PlacesRepository(primary = provider, fallback = fallback, mergeDispatcher = StandardTestDispatcher(testScheduler)),
         scope = scope,
         initial = initial,
         initialName = initialName,
@@ -163,6 +166,84 @@ class LocationPickerStateTest {
         assertTrue(state.suggestions.isEmpty())
         advanceUntilIdle()
         assertEquals(1, provider.suggestCalls.size)
+    }
+
+    /**
+     * Ola answers 300 ms after it is asked and Photon 3 s after, each with one suggestion named
+     * after the query. Photon's is the nearer of the two to the camera (the country view).
+     */
+    private fun TestScope.olaAndPhoton(): Pair<FakeProvider, FakeProvider> {
+        val ola = fake("ola")
+        val photon = fake()
+        ola.suggestDelay = { 300L }
+        photon.suggestDelay = { 3_000L }
+        ola.suggestResult = { listOf(Suggestion("ola:$it", "Ola $it", null, india.latitude + 0.05, india.longitude)) }
+        photon.suggestResult = { listOf(Suggestion("osm:$it", "Photon $it", null, india.latitude + 0.01, india.longitude)) }
+        return ola to photon
+    }
+
+    @Test
+    fun suggestionsUpdateWhenTheSlowerSideArrives() = runTest {
+        val (ola, photon) = olaAndPhoton()
+        val state = newState(ola, fallback = photon)
+
+        state.onQueryChange("st mary") // asked at 300; Ola answers at 600, Photon at 3300
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals(listOf("ola:st mary"), state.suggestions.map { it.id })
+
+        advanceTimeBy(2_699)
+        runCurrent()
+        assertEquals(listOf("ola:st mary"), state.suggestions.map { it.id })
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+
+        advanceUntilIdle()
+        assertEquals(listOf("st mary" to 300L), ola.suggestCalls)
+        assertEquals(listOf("st mary" to 300L), photon.suggestCalls)
+    }
+
+    @Test
+    fun olderQueryNeverOverwritesNewer() = runTest {
+        val (ola, photon) = olaAndPhoton()
+        val state = newState(ola, fallback = photon)
+
+        state.onQueryChange("st m") // asked at 300; Ola answers at 600, Photon would at 3300
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals(listOf("ola:st m"), state.suggestions.map { it.id })
+
+        advanceTimeBy(2_400)
+        state.onQueryChange("st mary") // t = 3000; asked at 3300, Ola answers at 3600, Photon at 6300
+        advanceTimeBy(300)
+        runCurrent() // t = 3300: Photon's answer for "st m" lands now and must be dropped
+        assertEquals(listOf("ola:st m"), state.suggestions.map { it.id })
+
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(listOf("ola:st mary"), state.suggestions.map { it.id })
+
+        advanceUntilIdle()
+        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+        assertEquals(listOf("st m" to 300L, "st mary" to 3_300L), photon.suggestCalls)
+    }
+
+    @Test
+    fun searchThatFailsOnBothSidesShowsNothing() = runTest {
+        val (ola, photon) = olaAndPhoton()
+        ola.suggestFails = { it == "st marx" }
+        photon.suggestFails = { it == "st marx" }
+        val state = newState(ola, fallback = photon)
+
+        state.onQueryChange("st mary")
+        advanceUntilIdle()
+        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+
+        state.onQueryChange("st marx")
+        advanceUntilIdle()
+        assertTrue(state.suggestions.isEmpty())
     }
 
     @Test

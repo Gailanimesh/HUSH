@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -284,6 +285,134 @@ class PlacesRepositoryTest {
         val list = (1..10).map { located("osm:$it", "Place $it", 10.0 - it) }
         val repo = newRepo(FakeProvider("osm", onSuggest = { list }), null)
         assertEquals(list, repo.suggest("q", center))
+    }
+
+    /** Each emission's ids, with the virtual time it arrived counted from the start of collection. */
+    private suspend fun TestScope.timedIds(flow: Flow<List<Suggestion>>): List<Pair<Long, List<String>>> {
+        val start = currentTime
+        val out = mutableListOf<Pair<Long, List<String>>>()
+        flow.collect { list -> out += (currentTime - start) to list.map { it.id } }
+        return out
+    }
+
+    @Test
+    fun suggestionsShowOlaFirstThenMergeInPhoton() = runTest {
+        val repo = newRepo(
+            FakeProvider("ola", onSuggest = { delay(300); listOf(located("ola:A", "Corner Bakery", 2.0)) }),
+            FakeProvider("osm", onSuggest = { delay(3_000); listOf(located("osm:B", "St. Mary's Basilica", 1.0)) })
+        )
+        assertEquals(
+            listOf(300L to listOf("ola:A"), 3_000L to listOf("osm:B", "ola:A")),
+            timedIds(repo.suggestions("q", center))
+        )
+    }
+
+    @Test
+    fun suggestionsKeepOlasCopyWhenPhotonAnswersFirst() = runTest {
+        // Photon's list is shown on its own first; the merged list then keeps Ola's copy of a
+        // venue both found, exactly as suggest() does.
+        val olaCopy = located("ola:A", "Maison DU Brownie & Cheese Cake Pvt Ltd", 2.9)
+        val photonCopy = Suggestion("osm:A", "Maison DU Brownie And Cheese Cake", null, kmNorth(2.9) + 0.00005, 77.0)
+        val repo = newRepo(
+            FakeProvider("ola", onSuggest = { delay(700); listOf(olaCopy, located("ola:B", "Hudson Memorial Church", 9.8)) }),
+            FakeProvider("osm", onSuggest = { delay(100); listOf(photonCopy, located("osm:C", "St. Mary's Basilica", 1.8)) })
+        )
+        assertEquals(
+            listOf(100L to listOf("osm:C", "osm:A"), 700L to listOf("osm:C", "ola:A", "ola:B")),
+            timedIds(repo.suggestions("q", center))
+        )
+    }
+
+    @Test
+    fun suggestionsEmitOnceWhenOneSideFails() = runTest {
+        val a = located("ola:A", "Corner Bakery", 2.0)
+        val b = located("ola:B", "Hudson Memorial Church", 9.8)
+        val c = located("osm:C", "St. Mary's Basilica", 1.8)
+
+        // Photon fails after Ola has answered: Ola's list stands and nothing more is emitted.
+        val photonFailsLate = newRepo(
+            FakeProvider("ola", onSuggest = { delay(300); listOf(b, a) }),
+            FakeProvider("osm", onSuggest = { delay(3_000); throw PlacesException(PlacesException.Kind.UNAVAILABLE) })
+        )
+        assertEquals(listOf(300L to listOf("ola:A", "ola:B")), timedIds(photonFailsLate.suggestions("q", center)))
+
+        // Photon fails before Ola answers: Ola's list, once, when it arrives.
+        val photonFailsEarly = newRepo(
+            FakeProvider("ola", onSuggest = { delay(300); listOf(b, a) }),
+            FakeProvider("osm", onSuggest = { delay(100); throw PlacesException(PlacesException.Kind.UNAVAILABLE) })
+        )
+        assertEquals(listOf(300L to listOf("ola:A", "ola:B")), timedIds(photonFailsEarly.suggestions("q", center)))
+
+        // Ola is out of quota: Photon's list, once, when Photon answers.
+        val olaDown = newRepo(
+            FakeProvider("ola", onSuggest = { throw PlacesException(PlacesException.Kind.QUOTA) }),
+            FakeProvider("osm", onSuggest = { delay(3_000); listOf(a.copy(id = "osm:A"), c) })
+        )
+        assertEquals(listOf(3_000L to listOf("osm:C", "osm:A")), timedIds(olaDown.suggestions("q", center)))
+    }
+
+    @Test
+    fun suggestionsThrowThePrimaryFailureWhenBothFail() = runTest {
+        val olaError = PlacesException(PlacesException.Kind.QUOTA, "ola")
+        // Whichever side fails first, the failure reported is Ola's.
+        for ((olaMs, photonMs) in listOf(300L to 3_000L, 3_000L to 300L)) {
+            val repo = newRepo(
+                FakeProvider("ola", onSuggest = { delay(olaMs); throw olaError }),
+                FakeProvider("osm", onSuggest = { delay(photonMs); throw PlacesException(PlacesException.Kind.UNAVAILABLE, "osm") })
+            )
+            val seen = mutableListOf<List<Suggestion>>()
+            try {
+                repo.suggestions("q", center).collect { seen += it }
+                fail("expected exception")
+            } catch (e: PlacesException) {
+                assertSame(olaError, e)
+            }
+            assertEquals(emptyList<List<Suggestion>>(), seen)
+        }
+    }
+
+    @Test
+    fun suggestionsWithoutOlaEmitOnce() = runTest {
+        // One provider's list as it came, neither re-sorted nor capped, as suggest() returns it.
+        val list = (1..10).map { located("osm:$it", "Place $it", 10.0 - it) }
+        val ids = list.map { it.id }
+        val osmOnly = newRepo(FakeProvider("osm", onSuggest = { delay(3_000); list }), null)
+        assertEquals(listOf(3_000L to ids), timedIds(osmOnly.suggestions("q", center)))
+
+        val olaWithoutBackup = newRepo(FakeProvider("ola", onSuggest = { delay(300); list }), null)
+        assertEquals(listOf(300L to ids), timedIds(olaWithoutBackup.suggestions("q", center)))
+    }
+
+    @Test
+    fun cancellingSuggestionsCancelsBothCalls() = runTest {
+        var olaCancelled = false
+        var photonCancelled = false
+        val waiting = newRepo(
+            FakeProvider("ola", onSuggest = { try { awaitCancellation() } finally { olaCancelled = true } }),
+            FakeProvider("osm", onSuggest = { try { awaitCancellation() } finally { photonCancelled = true } })
+        )
+        val job = launch { waiting.suggestions("q", center).collect {} }
+        runCurrent()
+        job.cancel()
+        advanceUntilIdle()
+        assertTrue(olaCancelled)
+        assertTrue(photonCancelled)
+        assertTrue(job.isCancelled)
+
+        // Ola's list is already shown; the collector moving on still cancels Photon's call.
+        photonCancelled = false
+        val seen = mutableListOf<List<String>>()
+        val olaAnswered = newRepo(
+            FakeProvider("ola", onSuggest = { listOf(located("ola:A", "Corner Bakery", 2.0)) }),
+            FakeProvider("osm", onSuggest = { try { awaitCancellation() } finally { photonCancelled = true } })
+        )
+        val second = launch { olaAnswered.suggestions("q", center).collect { list -> seen += list.map { it.id } } }
+        runCurrent()
+        assertEquals(listOf(listOf("ola:A")), seen)
+        second.cancel()
+        advanceUntilIdle()
+        assertTrue(photonCancelled)
+        assertTrue(second.isCancelled)
     }
 
     @Test

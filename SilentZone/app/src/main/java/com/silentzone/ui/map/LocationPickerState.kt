@@ -103,8 +103,16 @@ class LocationPickerState(
         }
         suggestJob = scope.launch {
             delay(SUGGEST_DEBOUNCE_MS)
-            val found = attempt { repo.suggest(q, camera) }.getOrDefault(emptyList())
-            if (generation == suggestGeneration) suggestions = found
+            // The faster provider's answer shows at once; the merged list replaces it when the other answers.
+            var answered = false
+            val outcome = attempt {
+                repo.suggestions(q, camera).collect { found ->
+                    answered = true
+                    if (generation == suggestGeneration) suggestions = found
+                }
+            }
+            // A search that fails without any answer shows nothing; a list already shown stays.
+            if (outcome.isFailure && !answered && generation == suggestGeneration) suggestions = emptyList()
         }
     }
 
