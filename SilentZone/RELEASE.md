@@ -43,14 +43,25 @@ Hush uses four permissions Play reviews by hand. Each needs a declaration in
 The video should show: saving a place, the "Allow all the time" prompt, the status
 notification, and an arrival alarm going off.
 
-The data safety form: location is collected, stays on the device, is not shared. Nearby
-search sends an approximate position to OpenStreetMap services (Photon, Overpass).
+The data safety form: location is collected. Saved places stay on the device. The map and
+place search send positions to the services that answer them:
+
+- With an Ola key, Ola Maps (`api.olamaps.io`) receives the map centre, the pin position and
+  the Nearby search location. Map tiles and styles also come from Ola. Search suggestions go to
+  Photon as well, with the map centre.
+- Without a key, or when Ola fails, Photon (`photon.komoot.io`) receives those positions, and
+  Overpass the Nearby search location when Photon can't answer. Map tiles come from OpenFreeMap
+  (with a key, only when Ola's style fails to load).
+- Coordinates are sent at full precision. Only the key the app caches Overpass answers under
+  is rounded.
 
 ## 3. Map and place search
 
-The map uses MapLibre with OpenFreeMap vector styles. The attribution "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors" is shown on the map and must stay visible.
+The map uses MapLibre. With an Ola key it uses Ola's styles, and switches to OpenFreeMap by itself when Ola's style fails to load. Without a key it uses OpenFreeMap's vector styles. The attribution is shown on the map and must stay visible; on OpenFreeMap it reads "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors".
 
-Place search uses OpenStreetMap's Photon service, with Overpass as the backup for nearby places when Photon is down or rate-limited. Requests identify the app with its own User-Agent (`Hush/<version> (+https://github.com/Gailanimesh/personal-projects)`).
+Place search uses Ola Maps when a key is set, and asks Photon alongside it for suggestions. Without a key, or when Ola answers 401, 403, 429 or a server error, it uses OpenStreetMap's Photon service, with Overpass as the backup for nearby places when Photon is down or rate-limited. Requests identify the app with its own User-Agent (`Hush/<version> (Android; +https://github.com/Gailanimesh/personal-projects)`).
+
+MapLibre declares OpenGL ES 3.0 as required, so Play only offers the app to devices that have it. It also adds `ACCESS_WIFI_STATE` and `ACCESS_NETWORK_STATE` to the merged manifest.
 
 ### Ola Maps key (optional)
 
@@ -59,6 +70,12 @@ Place search uses OpenStreetMap's Photon service, with Overpass as the backup fo
 3. Rebuild.
 
 Ola's free allowance is 100,000 calls per API per month (at the time of writing). The app works without the key and uses the free services above.
+
+The key is compiled into the APK, so anyone with the APK can extract it, and every install draws on the key's one allowance. Map tiles and styles count against it, as well as Places calls.
+
+- Use a key made only for this app.
+- Apply whatever restrictions or usage alerts the Ola console offers.
+- Revoke a key that leaks. That is safe: Ola's 401, 403 and 429 answers send search to the free services, and a style that fails to load switches the map to OpenFreeMap.
 
 ## 4. Before each upload
 
@@ -74,3 +91,5 @@ Then install the release build on a real phone and check:
 - [ ] Start a trip with the destination 300 m away and walk there: the alarm fills the lock screen.
 - [ ] Battery Saver on, vibration-only trip: it still vibrates.
 - [ ] Turn location off: the setup card asks to turn it back on.
+- [ ] Open the place picker: streets and names show. Search "st mary", then run Nearby. Check
+      this once with the Ola key and once with a build without it.
