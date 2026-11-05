@@ -12,7 +12,6 @@ import com.silentzone.geofence.GeofenceManager
 import com.silentzone.location.LocationHelper
 import com.silentzone.location.WatchdogReceiver
 import com.silentzone.sound.SoundProfileManager
-import com.silentzone.ui.map.OlaMapAuth
 
 class SilentZoneApp : Application() {
 
@@ -48,9 +47,6 @@ class SilentZoneApp : Application() {
 
         // Channels must exist before any service posts to them.
         TravelAlarmNotifier(this)
-
-        // Ola map tiles, sprites and glyphs need the key on every request (no-op without a key).
-        OlaMapAuth.install(BuildConfig.OLA_MAPS_API_KEY)
 
         // Application.onCreate also runs for background broadcasts (geofences, boot). Keep it
         // cheap: geofence registration and tracking are driven by TrackingCoordinator and the

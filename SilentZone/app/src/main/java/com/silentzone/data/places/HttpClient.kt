@@ -67,11 +67,12 @@ class UrlConnectionHttpClient(
                 readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", userAgent)
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                // Must be set before connect(): setDoOutput throws once connected.
+                if (body != null) doOutput = true
             }
             connection.connect()
             connected = true
             if (body != null) {
-                connection.doOutput = true
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val code = connection.responseCode

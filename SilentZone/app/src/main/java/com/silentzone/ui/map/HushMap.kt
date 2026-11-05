@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.silentzone.BuildConfig
 import com.silentzone.data.places.GeoPoint
 import com.silentzone.ui.theme.Hush
 import org.maplibre.android.MapLibre
@@ -82,6 +83,9 @@ fun HushMap(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember {
         MapLibre.getInstance(context)
+        // Needs MapLibre initialised first (its HTTP classes read the application context), and
+        // must precede MapView so tile/sprite/glyph requests carry the key. Idempotent.
+        OlaMapAuth.install(BuildConfig.OLA_MAPS_API_KEY)
         MapView(context)
     }
     val fitPaddingPx = with(LocalDensity.current) { FIT_PADDING.roundToPx() }
