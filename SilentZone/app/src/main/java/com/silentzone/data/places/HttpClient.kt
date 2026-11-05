@@ -1,0 +1,97 @@
+package com.silentzone.data.places
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.ConnectException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.URLEncoder
+import java.net.UnknownHostException
+
+data class HttpResponse(val code: Int, val body: String)
+
+interface HttpClient {
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponse
+
+    suspend fun postForm(
+        url: String,
+        form: Map<String, String>,
+        headers: Map<String, String> = emptyMap()
+    ): HttpResponse
+}
+
+/**
+ * [HttpClient] over [HttpURLConnection]. Non-2xx responses are returned, not thrown;
+ * callers map status codes to [PlacesException] kinds.
+ */
+class UrlConnectionHttpClient(
+    private val connectTimeoutMs: Int,
+    private val readTimeoutMs: Int,
+    private val userAgent: String
+) : HttpClient {
+
+    override suspend fun get(url: String, headers: Map<String, String>): HttpResponse =
+        execute(url, "GET", headers, null)
+
+    override suspend fun postForm(
+        url: String,
+        form: Map<String, String>,
+        headers: Map<String, String>
+    ): HttpResponse {
+        val body = form.entries.joinToString("&") { (k, v) ->
+            "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+        }
+        return execute(
+            url,
+            "POST",
+            headers + ("Content-Type" to "application/x-www-form-urlencoded; charset=UTF-8"),
+            body
+        )
+    }
+
+    private suspend fun execute(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: String?
+    ): HttpResponse = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
+        var connected = false
+        try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("User-Agent", userAgent)
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            connection.connect()
+            connected = true
+            if (body != null) {
+                connection.doOutput = true
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            HttpResponse(code, text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UnknownHostException) {
+            throw PlacesException(PlacesException.Kind.OFFLINE, e.message, e)
+        } catch (e: ConnectException) {
+            throw PlacesException(PlacesException.Kind.OFFLINE, e.message, e)
+        } catch (e: SocketTimeoutException) {
+            // Timing out before connecting means no usable network; afterwards, a slow server.
+            val kind = if (connected) PlacesException.Kind.UNAVAILABLE else PlacesException.Kind.OFFLINE
+            throw PlacesException(kind, e.message, e)
+        } catch (e: IOException) {
+            throw PlacesException(PlacesException.Kind.UNAVAILABLE, e.message, e)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+}
