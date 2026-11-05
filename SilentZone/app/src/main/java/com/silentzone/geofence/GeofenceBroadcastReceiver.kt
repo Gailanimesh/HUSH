@@ -3,188 +3,98 @@ package com.silentzone.geofence
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingEvent
-import com.silentzone.alarm.AlarmVibrationService
-import com.silentzone.alarm.TravelAlarmNotifier
 import com.silentzone.data.db.SilentZoneDatabase
-import com.silentzone.sound.SoundProfileManager
-import com.silentzone.sound.ZoneSoundMode
+import com.silentzone.location.RealtimeLocationService
+import com.silentzone.location.ZoneTransitions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
-import com.silentzone.location.RealtimeLocationService
-import com.silentzone.location.ProximityPolicy
-import android.os.SystemClock
 
 /**
- * Lightweight BroadcastReceiver for geofence transition callbacks.
- * Adheres to PRD §4.3 & §4.4:
- * - Feature A: DWELL -> Mutes sound; EXIT -> Restores sound profile.
- * - Feature B: ENTER -> Fires vibration alarm (one-shot per trip).
+ * Play Services geofence callbacks: the low-power backstop for when the realtime service is
+ * stopped, throttled or between precise fixes.
+ *  - Zones: ENTER (immediate zones) or DWELL (timed zones) quiets the phone; EXIT restores it.
+ *  - Alarms: ENTER fires once per trip.
  */
 class GeofenceBroadcastReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "GeofenceReceiver"
-        private const val PREFIX_ZONE = "zone_"
-        private const val PREFIX_ALARM = "alarm_"
+        internal const val PREFIX_ZONE = "zone_"
+        internal const val PREFIX_ALARM = "alarm_"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        val geofencingEvent = GeofencingEvent.fromIntent(intent)
-        if (geofencingEvent == null) {
-            Log.e(TAG, "GeofencingEvent is null")
+        val event = GeofencingEvent.fromIntent(intent) ?: return
+        if (event.hasError()) {
+            Log.e(TAG, "Geofence error: ${GeofenceStatusCodes.getStatusCodeString(event.errorCode)}")
             return
         }
+        val transition = event.geofenceTransition
+        val fences = event.triggeringGeofences ?: return
+        val app = context.applicationContext
 
-        if (geofencingEvent.hasError()) {
-            val errorMessage = GeofenceStatusCodes.getStatusCodeString(geofencingEvent.errorCode)
-            Log.e(TAG, "Geofencing error code: ${geofencingEvent.errorCode}, message: $errorMessage")
-            return
-        }
-
-        val transitionType = geofencingEvent.geofenceTransition
-        val triggeringGeofences = geofencingEvent.triggeringGeofences ?: return
-
-        val pendingResult = goAsync()
+        val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 RealtimeLocationService.transitionMutex.withLock {
-                    // A healthy realtime stream owns transitions. Fall back to Play Services
-                    // when it stops or loses fresh fixes, rather than applying two policies.
-                    val live = RealtimeLocationService.currentLocation.value
-                    if (RealtimeLocationService.isServiceRunning.value && live != null &&
-                        ProximityPolicy.usableFix(live.hasAccuracy(), live.accuracy,
-                            SystemClock.elapsedRealtime() - live.elapsedRealtimeNanos / 1_000_000L)) {
-                        return@withLock
-                    }
-                    val db = SilentZoneDatabase.getDatabase(context)
-                    val soundManager = SoundProfileManager(context)
-                    val notifier = TravelAlarmNotifier(context)
-                    val geofenceManager = GeofenceManager(context)
-
-                    for (geofence in triggeringGeofences) {
-                        val requestId = geofence.requestId
-
+                    // A live, precise stream already owns transitions; applying Play's slower
+                    // view on top would only cause flapping.
+                    if (RealtimeLocationService.isHealthy()) return@withLock
+                    val db = SilentZoneDatabase.getDatabase(app)
+                    for (fence in fences) {
+                        val id = fence.requestId
                         when {
-                            requestId.startsWith(PREFIX_ZONE) -> {
-                                val zoneId = requestId.removePrefix(PREFIX_ZONE).toLongOrNull() ?: continue
-                                handleSilenceZoneTransition(
-                                    zoneId = zoneId,
-                                    transitionType = transitionType,
-                                    db = db,
-                                    soundManager = soundManager,
-                                    notifier = notifier
-                                )
-                            }
-
-                            requestId.startsWith(PREFIX_ALARM) -> {
-                                val alarmId = requestId.removePrefix(PREFIX_ALARM).toLongOrNull() ?: continue
-                                handleTravelAlarmTransition(
-                                    alarmId = alarmId,
-                                    transitionType = transitionType,
-                                    context = context,
-                                    db = db,
-                                    geofenceManager = geofenceManager
-                                )
-                            }
+                            id.startsWith(PREFIX_ZONE) ->
+                                id.removePrefix(PREFIX_ZONE).toLongOrNull()?.let { onZone(app, db, it, transition) }
+                            id.startsWith(PREFIX_ALARM) ->
+                                id.removePrefix(PREFIX_ALARM).toLongOrNull()?.let { onAlarm(app, db, it, transition) }
                         }
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error processing geofence transition", e)
+                Log.e(TAG, "Failed to handle geofence transition", e)
             } finally {
-                pendingResult.finish()
+                pending.finish()
             }
         }
     }
 
-    private suspend fun handleSilenceZoneTransition(
-        zoneId: Long,
-        transitionType: Int,
-        db: SilentZoneDatabase,
-        soundManager: SoundProfileManager,
-        notifier: TravelAlarmNotifier
-    ) {
+    private suspend fun onZone(context: Context, db: SilentZoneDatabase, zoneId: Long, transition: Int) {
         val zone = db.silenceZoneDao().getZoneById(zoneId) ?: return
         if (!zone.isActive) return
-
-        val shouldSilence = (transitionType == Geofence.GEOFENCE_TRANSITION_DWELL && zone.dwellMinutes > 0) ||
-                (transitionType == Geofence.GEOFENCE_TRANSITION_ENTER && zone.dwellMinutes <= 0)
-
-        when {
-            shouldSilence -> {
-                if (!zone.currentlySilenced) {
-                    val currentMode = soundManager.getCurrentRingerMode()
-                    val success = soundManager.captureAndApplyZone(zoneId, zone.targetMode)
-                    if (success) {
-                        db.silenceZoneDao().updateSilenceState(
-                            id = zoneId,
-                            silenced = true,
-                            priorMode = currentMode
-                        )
-                        notifier.showSilenceZoneNotification(zone.name, isSilenced = true, targetMode = zone.targetMode)
-                        Log.d(TAG, "Silence triggered for ${zone.name} (transition=$transitionType, targetMode=${zone.targetMode})")
-                    }
+        val now = System.currentTimeMillis()
+        when (transition) {
+            Geofence.GEOFENCE_TRANSITION_ENTER -> if (!zone.currentlySilenced) {
+                if (zone.dwellMinutes <= 0) {
+                    ZoneTransitions.silence(context, db, zone, now = now)
+                } else if (now >= ZoneTransitions.dwellDeadline(db, zone, now)) {
+                    // A dwell timer started earlier (e.g. before a reboot) has already run out.
+                    ZoneTransitions.silence(context, db, zone, now = now)
                 }
             }
-
-            transitionType == Geofence.GEOFENCE_TRANSITION_EXIT -> {
-                // Exit zone -> revert to prior sound profile via releaseZoneAndRestore
-                if (zone.currentlySilenced) {
-                    val otherSilenced = db.silenceZoneDao().getSilencedZones().filter { it.id != zoneId }
-                    val shouldForceRestore = otherSilenced.isEmpty()
-                    soundManager.releaseZoneAndRestore(zoneId, forceFullRestore = shouldForceRestore)
-                    db.silenceZoneDao().updateSilenceState(
-                        id = zoneId,
-                        silenced = false,
-                        priorMode = zone.priorRingerMode
-                    )
-                    notifier.showSilenceZoneNotification(zone.name, isSilenced = false, targetMode = zone.targetMode)
-                    Log.d(TAG, "Exit triggered for ${zone.name}; released sound lock (forceFull=$shouldForceRestore) and restored prior state.")
-                }
+            // Play Services only sends DWELL after the zone's loitering delay has elapsed.
+            Geofence.GEOFENCE_TRANSITION_DWELL -> if (!zone.currentlySilenced) {
+                ZoneTransitions.silence(context, db, zone, now = now)
+            }
+            Geofence.GEOFENCE_TRANSITION_EXIT -> if (zone.currentlySilenced) {
+                ZoneTransitions.restore(context, db, zone, now = now)
+            } else {
+                ZoneTransitions.markOutside(db, zone.id, now)
             }
         }
     }
 
-    private suspend fun handleTravelAlarmTransition(
-        alarmId: Long,
-        transitionType: Int,
-        context: Context,
-        db: SilentZoneDatabase,
-        geofenceManager: GeofenceManager
-    ) {
-        if (transitionType != Geofence.GEOFENCE_TRANSITION_ENTER) return
-
+    private suspend fun onAlarm(context: Context, db: SilentZoneDatabase, alarmId: Long, transition: Int) {
+        if (transition != Geofence.GEOFENCE_TRANSITION_ENTER) return
         val alarm = db.travelAlarmDao().getAlarmById(alarmId) ?: return
-
-        // PRD §2.2: One-shot per trip — only fires if armed and not yet triggered
         if (alarm.isArmed && !alarm.hasTriggeredThisTrip) {
-            Log.d(TAG, "Enter triggered for TravelAlarm: ${alarm.name} (${alarm.id}). Firing alert (vibrationOnly=${alarm.vibrationOnly})")
-
-            // Update state in Room
-            if (db.travelAlarmDao().claimTrigger(alarmId) == 0) return
-            geofenceManager.removeTravelAlarmGeofence(alarmId)
-
-            // Start vibration & alarm service
-            val serviceIntent = Intent(context, AlarmVibrationService::class.java).apply {
-                action = AlarmVibrationService.ACTION_START_ALARM
-                putExtra(AlarmVibrationService.EXTRA_ALARM_ID, alarm.id)
-                putExtra(AlarmVibrationService.EXTRA_ALARM_NAME, alarm.name)
-                putExtra(AlarmVibrationService.EXTRA_VIBRATION_ONLY, alarm.vibrationOnly)
-                putExtra(AlarmVibrationService.EXTRA_RINGTONE_URI, alarm.ringtoneUri)
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(serviceIntent)
-            } else {
-                context.startService(serviceIntent)
-            }
+            ZoneTransitions.fireAlarm(context, db, alarm)
         }
     }
 }

@@ -1,406 +1,206 @@
 package com.silentzone.ui.dashboard
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Church
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocalLibrary
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.silentzone.data.model.CategoryRule
 import com.silentzone.data.places.DiscoveredPlace
-import com.silentzone.ui.theme.Emerald600
+import com.silentzone.location.ProximityPolicy
+import com.silentzone.ui.components.FieldLabel
+import com.silentzone.ui.components.GroupedList
+import com.silentzone.ui.components.ListRow
+import com.silentzone.ui.components.RowDivider
+import com.silentzone.ui.components.SegmentedChoice
+import com.silentzone.ui.theme.Hush
 
+fun categoryIcon(key: String?): ImageVector = when (key) {
+    CategoryRule.CATEGORY_WORSHIP -> Icons.Filled.Church
+    CategoryRule.CATEGORY_THEATER -> Icons.Filled.Movie
+    CategoryRule.CATEGORY_OFFICE -> Icons.Filled.Business
+    CategoryRule.CATEGORY_CAFE -> Icons.Filled.LocalCafe
+    CategoryRule.CATEGORY_LIBRARY -> Icons.Filled.LocalLibrary
+    CategoryRule.CATEGORY_COLLEGE -> Icons.Filled.School
+    CategoryRule.CATEGORY_HEALTHCARE -> Icons.Filled.LocalHospital
+    else -> Icons.Filled.Place
+}
+
+private val RADIUS_PRESETS = listOf(500, 1000, 2000, 5000)
+
+/** The Nearby tab, laid out as items of the home list so the hero scrolls away with it. */
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun SmartCategoryScreen(
-    viewModel: DashboardViewModel,
-    onPlaceSelected: (DiscoveredPlace) -> Unit,
-    onPlaceViewOnMap: (DiscoveredPlace) -> Unit = {},
-    modifier: Modifier = Modifier
+fun LazyListScope.nearbySection(
+    selectedCategories: Set<String>,
+    searchRadius: Int,
+    places: List<DiscoveredPlace>,
+    scanState: ScanState,
+    onToggleCategory: (String) -> Unit,
+    onRadius: (Int) -> Unit,
+    onSearch: () -> Unit,
+    onOpenPlace: (DiscoveredPlace) -> Unit,
+    onViewOnMap: (DiscoveredPlace) -> Unit
 ) {
-    val selectedCategories by viewModel.selectedCategories.collectAsState()
-    val searchRadius by viewModel.searchRadius.collectAsState()
-    val discoveredPlaces by viewModel.discoveredPlaces.collectAsState()
-    val isScanning by viewModel.isScanningPlaces.collectAsState()
-    val scanMessage by viewModel.scanStatusMessage.collectAsState()
-
-    val availableCategories = listOf(
-        Triple(CategoryRule.CATEGORY_WORSHIP, "Worship Places", Icons.Default.Church),
-        Triple(CategoryRule.CATEGORY_THEATER, "Theaters & Cinemas", Icons.Default.Movie),
-        Triple(CategoryRule.CATEGORY_OFFICE, "Offices & Meetings", Icons.Default.Business),
-        Triple(CategoryRule.CATEGORY_CAFE, "Cafes & Study", Icons.Default.LocalCafe),
-        Triple(CategoryRule.CATEGORY_LIBRARY, "Libraries", Icons.Default.LocalLibrary),
-        Triple(CategoryRule.CATEGORY_COLLEGE, "Colleges & Schools", Icons.Default.School),
-        Triple(CategoryRule.CATEGORY_HEALTHCARE, "Hospitals", Icons.Default.LocalHospital)
-    )
-
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // 1. Header Information Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                ),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.TravelExplore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+    item(key = "nearby-intro") {
+        androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 20.dp)) {
+            Text(
+                "Find cinemas, places of worship, libraries and offices around you, then save the ones you visit.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(20.dp))
+            FieldLabel("Look for")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DashboardViewModel.CATEGORY_LABELS.forEach { (key, label) ->
+                    val selected = key in selectedCategories
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onToggleCategory(key) },
+                        label = { Text(label) },
+                        leadingIcon = { Icon(categoryIcon(key), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Hush.colors.quietContainer,
+                            selectedLabelColor = Hush.colors.quiet,
+                            selectedLeadingIconColor = Hush.colors.quiet
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true, selected = selected,
+                            borderColor = Hush.colors.hairline, selectedBorderColor = Hush.colors.quiet
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Discover Silent Places Nearby",
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 16.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Pick the categories and radius to search around your live GPS location. Tap any detected venue to view on map or configure it as a custom Silence Zone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-        }
-
-        // 2. Filter Options Section
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(20.dp))
+            FieldLabel("Within")
+            SegmentedChoice(
+                options = RADIUS_PRESETS,
+                selected = RADIUS_PRESETS.minBy { kotlin.math.abs(it - searchRadius) },
+                onSelect = onRadius,
+                label = { ProximityPolicy.formatDistance(it.toFloat()) },
+                accent = Hush.colors.quiet
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = onSearch,
+                enabled = scanState != ScanState.Searching,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.quiet, contentColor = Hush.colors.onQuiet),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) {
+                if (scanState == ScanState.Searching) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Hush.colors.onQuiet)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Searching near you")
+                } else {
+                    Text("Search near me", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            val message = when (scanState) {
+                is ScanState.Done -> if (scanState.count == 0) {
+                    "Nothing found within ${ProximityPolicy.formatDistance(scanState.radiusMeters.toFloat())}. Try a wider distance or more kinds of place."
+                } else null
+                is ScanState.Failed -> when (scanState.reason) {
+                    ScanState.Failed.Reason.NO_LOCATION -> "Hush needs a precise, recent location to search. Turn on location and try again outdoors or near a window."
+                    ScanState.Failed.Reason.NETWORK -> "Search needs an internet connection. Check it and try again."
+                }
+                else -> null
+            }
+            if (message != null) {
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Select Categories to Search",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (scanState is ScanState.Failed) Hush.colors.alert else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    availableCategories.forEach { (catKey, label, icon) ->
-                        val isSelected = selectedCategories.contains(catKey)
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { viewModel.toggleCategoryFilter(catKey) },
-                            label = { Text(label, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-                }
             }
+            Spacer(Modifier.height(20.dp))
         }
+    }
 
-        // 3. Radius Control Card (Properly aligned with scale bounds and dedicated Quick Presets)
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Search Radius",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = if (searchRadius >= 1000) "${"%.1f".format(searchRadius / 1000f)} km" else "${searchRadius} m",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    // Fluid Continuous Slider
-                    Slider(
-                        value = searchRadius.toFloat(),
-                        onValueChange = { viewModel.setSearchRadius(it.toInt()) },
-                        valueRange = 300f..5000f,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Track Scale Endpoints (Aligned directly with the slider track ends)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "300 m",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "5.0 km",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Labeled Quick Presets Row
-                    Text(
-                        text = "Quick Presets",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(500 to "500m", 1000 to "1 km", 2000 to "2 km", 3000 to "3 km", 5000 to "5 km").forEach { (rad, label) ->
-                            val isSelected = searchRadius == rad
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { viewModel.setSearchRadius(rad) }
+    if (places.isNotEmpty()) {
+        item(key = "nearby-results-label") {
+            Text(
+                "${places.size} found. Tap one to set it up.",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+            )
+        }
+        itemsIndexed(places, key = { _, p -> "place-${p.id}" }) { index, place ->
+            val shape = groupShape(index, places.size)
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                GroupedList(shape = shape) {
+                    ListRow(
+                        onClick = { onOpenPlace(place) },
+                        leading = {
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape).background(Hush.colors.quietContainer),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Icon(categoryIcon(place.categoryKey), contentDescription = null, tint = Hush.colors.quiet, modifier = Modifier.size(20.dp))
+                            }
+                        },
+                        trailing = {
+                            IconButton(onClick = { onViewOnMap(place) }) {
+                                Icon(Icons.Filled.Map, contentDescription = "Show ${place.name} on the map", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                    ) {
+                        Text(place.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${place.categoryLabel}, ${ProximityPolicy.formatDistance(place.distanceMeters.toFloat())} away",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                }
-            }
-        }
-
-        // 4. Scan Button
-        item {
-            Button(
-                onClick = { viewModel.scanNearbyQuietPlaces() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                enabled = !isScanning,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                if (isScanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Acquiring GPS & Scanning...", fontWeight = FontWeight.Bold)
-                } else {
-                    Icon(imageVector = Icons.Default.Radar, contentDescription = null)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Scan Nearby Places", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // 5. Scan Feedback Status Message
-        if (scanMessage.isNotBlank()) {
-            item {
-                Text(
-                    text = scanMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Emerald600,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        // 6. Discovered Places Results List
-        if (discoveredPlaces.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Discovered Places (${discoveredPlaces.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            items(discoveredPlaces, key = { it.id }) { place ->
-                DiscoveredPlaceCard(
-                    place = place,
-                    onSelect = { onPlaceSelected(place) },
-                    onViewOnMap = { onPlaceViewOnMap(place) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun DiscoveredPlaceCard(
-    place: DiscoveredPlace,
-    onSelect: () -> Unit,
-    onViewOnMap: () -> Unit = {}
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onSelect() },
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = place.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusBadge(
-                        text = place.categoryLabel,
-                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
-                        textColor = MaterialTheme.colorScheme.primary
-                    )
-                    StatusBadge(
-                        text = "${place.distanceMeters}m away",
-                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
-                        textColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // View on Map Action Button (tapping anywhere else on the card selects the place to add zone)
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable { onViewOnMap() }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Place,
-                        contentDescription = "View on Map",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Map",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    if (index < places.lastIndex) RowDivider()
                 }
             }
         }
     }
 }
 
-fun getCategoryIcon(categoryKey: String): ImageVector {
-    return when (categoryKey) {
-        CategoryRule.CATEGORY_WORSHIP -> Icons.Default.Church
-        CategoryRule.CATEGORY_THEATER -> Icons.Default.Movie
-        CategoryRule.CATEGORY_OFFICE -> Icons.Default.Business
-        CategoryRule.CATEGORY_CAFE -> Icons.Default.LocalCafe
-        CategoryRule.CATEGORY_LIBRARY -> Icons.Default.LocalLibrary
-        CategoryRule.CATEGORY_COLLEGE -> Icons.Default.School
-        CategoryRule.CATEGORY_HEALTHCARE -> Icons.Default.LocalHospital
-        else -> Icons.Default.TravelExplore
-    }
+/** Rounds only the outer corners so consecutive items read as one grouped list. */
+fun groupShape(index: Int, count: Int): androidx.compose.ui.graphics.Shape {
+    val r = 24.dp
+    val top = if (index == 0) r else 0.dp
+    val bottom = if (index == count - 1) r else 0.dp
+    return androidx.compose.foundation.shape.RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }

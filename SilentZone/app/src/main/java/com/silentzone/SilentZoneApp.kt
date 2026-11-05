@@ -11,22 +11,24 @@ import com.silentzone.data.repository.SilenceZoneRepository
 import com.silentzone.data.repository.TravelAlarmRepository
 import com.silentzone.geofence.GeofenceManager
 import com.silentzone.location.LocationHelper
+import com.silentzone.location.WatchdogReceiver
 import com.silentzone.sound.SoundProfileManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 class SilentZoneApp : Application() {
 
     val database by lazy { SilentZoneDatabase.getDatabase(this) }
     val soundProfileManager by lazy { SoundProfileManager(this) }
     val geofenceManager by lazy { GeofenceManager(this) }
-    val travelAlarmNotifier by lazy { TravelAlarmNotifier(this) }
     val locationHelper by lazy { LocationHelper(this) }
     val placeDiscoveryService by lazy { PlaceDiscoveryService() }
 
     val silenceZoneRepository by lazy {
-        SilenceZoneRepository(database.silenceZoneDao(), geofenceManager, soundProfileManager)
+        SilenceZoneRepository(
+            database.silenceZoneDao(),
+            database.zoneTrackingStateDao(),
+            geofenceManager,
+            soundProfileManager
+        )
     }
 
     val travelAlarmRepository by lazy {
@@ -38,55 +40,26 @@ class SilentZoneApp : Application() {
     }
 
     val smartCategoryManager by lazy {
-        SmartCategoryManager(categoryRuleRepository, silenceZoneRepository, placeDiscoveryService)
+        SmartCategoryManager(categoryRuleRepository, placeDiscoveryService)
     }
 
     override fun onCreate() {
         super.onCreate()
 
-        // Install process-level crash shield for background thread SecurityExceptions and Android 12+ FGS restrictions
-        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            android.util.Log.e("SilentZoneApp", "Uncaught exception on thread ${thread.name}", throwable)
-            val isRecoverableBackground = (thread.name != "main") && (
-                throwable is SecurityException ||
-                throwable.cause is SecurityException ||
-                throwable is android.os.RemoteException ||
-                throwable.cause is android.os.RemoteException ||
-                throwable.javaClass.name.contains("ForegroundService") ||
-                throwable.cause?.javaClass?.name?.contains("ForegroundService") == true ||
-                throwable is java.io.IOException
-            )
-            if (isRecoverableBackground) {
-                android.util.Log.w("SilentZoneApp", "Safely caught background non-fatal exception (${throwable.javaClass.simpleName}) on ${thread.name} to preserve 100% app stability.")
-            } else {
-                defaultHandler?.uncaughtException(thread, throwable)
-            }
+        // Channels must exist before any service posts to them.
+        TravelAlarmNotifier(this)
+
+        // osmdroid: identify the app to tile servers (OSM tile policy) and keep a modest cache.
+        org.osmdroid.config.Configuration.getInstance().apply {
+            load(this@SilentZoneApp, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+            userAgentValue = "$packageName/${BuildConfig.VERSION_NAME} (Android; +${BuildConfig.CONTACT_URL})"
+            tileFileSystemCacheMaxBytes = 60L * 1024 * 1024
+            tileFileSystemCacheTrimBytes = 45L * 1024 * 1024
         }
 
-        // Ensure notification channels exist
-        travelAlarmNotifier
-
-        // Initialize osmdroid native map configuration with high-performance tile caching
-        val osmConfig = org.osmdroid.config.Configuration.getInstance()
-        osmConfig.load(this, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
-        osmConfig.userAgentValue = packageName
-        osmConfig.cacheMapTileCount = 24.toShort()
-        osmConfig.tileDownloadThreads = 8.toShort()
-        osmConfig.tileFileSystemCacheMaxBytes = 150L * 1024 * 1024
-        osmConfig.tileFileSystemCacheTrimBytes = 100L * 1024 * 1024
-
-        // Ensure category defaults and geofences are registered
-        CoroutineScope(Dispatchers.IO).launch {
-            categoryRuleRepository.initializeDefaults()
-            if (geofenceManager.hasRequiredPermissions()) {
-                silenceZoneRepository.syncGeofences()
-                travelAlarmRepository.syncGeofences()
-            }
-
-            // Application.onCreate also runs for background broadcasts. Start location
-            // tracking from the visible activity's permission refresh, not this callback.
-            com.silentzone.location.WatchdogReceiver.scheduleHeartbeat(this@SilentZoneApp)
-        }
+        // Application.onCreate also runs for background broadcasts (geofences, boot). Keep it
+        // cheap: geofence registration and tracking are driven by TrackingCoordinator and the
+        // visible activity, not by every process start.
+        WatchdogReceiver.scheduleHeartbeat(this)
     }
 }

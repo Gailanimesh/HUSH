@@ -1,402 +1,415 @@
 package com.silentzone.ui.dashboard
 
 import android.app.Application
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.location.Location
+import android.media.AudioManager
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.silentzone.SilentZoneApp
+import com.silentzone.alarm.AlarmVibrationService
 import com.silentzone.data.model.CategoryRule
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.data.places.DeletedPlacesStore
 import com.silentzone.data.places.DiscoveredPlace
+import com.silentzone.data.places.SmartCategoryManager
+import com.silentzone.location.LocationMonitorController
+import com.silentzone.location.ProximityPolicy
+import com.silentzone.location.RealtimeLocationService
+import com.silentzone.location.TrackingCoordinator
+import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.permission.PermissionStatus
+import com.silentzone.ui.theme.AppThemeMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+
+/** What the phone's sound is doing right now, for the hero panel. */
+data class SoundState(
+    val ringerMode: Int,
+    val dndOn: Boolean,
+    val quietZones: List<SilenceZone>
+)
+
+/** Everything the zone editor needs to open pre-filled. */
+data class ZoneDraft(
+    val id: Long = 0L,
+    val name: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radius: Float = 150f,
+    val dwellMinutes: Int = 0,
+    val targetMode: Int = ZoneSoundMode.VIBRATE,
+    val category: String? = null,
+    val isActive: Boolean = true
+) {
+    companion object {
+        fun from(zone: SilenceZone) = ZoneDraft(
+            id = zone.id, name = zone.name, latitude = zone.latitude, longitude = zone.longitude,
+            radius = zone.radius, dwellMinutes = zone.dwellMinutes,
+            targetMode = ZoneSoundMode.normalize(zone.targetMode), category = zone.category,
+            isActive = zone.isActive
+        )
+    }
+}
+
+data class AlarmDraft(
+    val id: Long = 0L,
+    val name: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radius: Float = 500f,
+    val vibrationOnly: Boolean = false,
+    val ringtoneUri: String? = null,
+    val ringtoneTitle: String? = null
+) {
+    companion object {
+        fun from(alarm: TravelAlarm) = AlarmDraft(
+            id = alarm.id, name = alarm.name, latitude = alarm.latitude, longitude = alarm.longitude,
+            radius = alarm.radius, vibrationOnly = alarm.vibrationOnly,
+            ringtoneUri = alarm.ringtoneUri, ringtoneTitle = alarm.ringtoneTitle
+        )
+    }
+}
+
+sealed interface ScanState {
+    data object Idle : ScanState
+    data object Searching : ScanState
+    data class Done(val count: Int, val radiusMeters: Int) : ScanState
+    data class Failed(val reason: Reason) : ScanState {
+        enum class Reason { NO_LOCATION, NETWORK }
+    }
+}
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SilentZoneApp
-    private val silenceZoneRepo = app.silenceZoneRepository
-    private val travelAlarmRepo = app.travelAlarmRepository
-    private val categoryRuleRepo = app.categoryRuleRepository
-    private val smartCategoryManager = app.smartCategoryManager
+    private val zoneRepo = app.silenceZoneRepository
+    private val alarmRepo = app.travelAlarmRepository
+    private val discovery = app.smartCategoryManager
     private val locationHelper = app.locationHelper
+    private val prefs = application.getSharedPreferences("hush_prefs", Context.MODE_PRIVATE)
 
-    // Theme Mode Preference
-    private val prefs = getApplication<android.app.Application>().getSharedPreferences("hush_prefs", android.content.Context.MODE_PRIVATE)
+    // --- Theme ---------------------------------------------------------------------------
+
     private val _themeMode = MutableStateFlow(
-        try {
-            com.silentzone.ui.theme.AppThemeMode.valueOf(
-                prefs.getString("theme_mode", com.silentzone.ui.theme.AppThemeMode.SYSTEM.name) ?: com.silentzone.ui.theme.AppThemeMode.SYSTEM.name
-            )
-        } catch (e: Exception) {
-            com.silentzone.ui.theme.AppThemeMode.SYSTEM
-        }
+        runCatching { AppThemeMode.valueOf(prefs.getString(KEY_THEME, null) ?: "") }.getOrDefault(AppThemeMode.SYSTEM)
     )
-    val themeMode: StateFlow<com.silentzone.ui.theme.AppThemeMode> = _themeMode.asStateFlow()
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
-    fun toggleThemeMode() {
+    fun cycleThemeMode() {
         val next = when (_themeMode.value) {
-            com.silentzone.ui.theme.AppThemeMode.DARK -> com.silentzone.ui.theme.AppThemeMode.LIGHT
-            com.silentzone.ui.theme.AppThemeMode.LIGHT -> com.silentzone.ui.theme.AppThemeMode.SYSTEM
-            com.silentzone.ui.theme.AppThemeMode.SYSTEM -> com.silentzone.ui.theme.AppThemeMode.DARK
+            AppThemeMode.SYSTEM -> AppThemeMode.DARK
+            AppThemeMode.DARK -> AppThemeMode.LIGHT
+            AppThemeMode.LIGHT -> AppThemeMode.SYSTEM
         }
         _themeMode.value = next
-        prefs.edit().putString("theme_mode", next.name).apply()
+        prefs.edit().putString(KEY_THEME, next.name).apply()
     }
 
-    fun setThemeMode(mode: com.silentzone.ui.theme.AppThemeMode) {
-        _themeMode.value = mode
-        prefs.edit().putString("theme_mode", mode.name).apply()
-    }
+    // --- Saved places and trips ------------------------------------------------------------
 
-    // Silence Zones: Exclusively user-created manual zones
-    val silenceZones: StateFlow<List<SilenceZone>> = silenceZoneRepo.manualZones
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val zones: StateFlow<List<SilenceZone>> = zoneRepo.manualZones
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val travelAlarms: StateFlow<List<TravelAlarm>> = travelAlarmRepo.allAlarms
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val alarms: StateFlow<List<TravelAlarm>> = alarmRepo.allAlarms
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val categoryRules: StateFlow<List<CategoryRule>> = categoryRuleRepo.allRules
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val ringingAlarmId: StateFlow<Long?> = AlarmVibrationService.ringing
 
-    // Location stream: uses active FGS updates when running, or cached/fresh location when in standby
+    // --- Location ----------------------------------------------------------------------------
+
     private val _fallbackLocation = MutableStateFlow<Location?>(null)
-    val userLocation: StateFlow<Location?> = kotlinx.coroutines.flow.combine(
-        com.silentzone.location.RealtimeLocationService.currentLocation,
-        _fallbackLocation
-    ) { fgsLoc, fallbackLoc ->
-        listOfNotNull(fgsLoc, fallbackLoc).maxByOrNull { it.elapsedRealtimeNanos }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val userLocation: StateFlow<Location?> = combine(
+        RealtimeLocationService.currentLocation, _fallbackLocation
+    ) { live, fallback ->
+        listOfNotNull(live, fallback).maxByOrNull { it.elapsedRealtimeNanos }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val isMonitoringActive: StateFlow<Boolean> = com.silentzone.location.RealtimeLocationService.isServiceRunning
+    val isMonitoring: StateFlow<Boolean> = RealtimeLocationService.isServiceRunning
 
-    private val _discoveredPlaces = MutableStateFlow<List<DiscoveredPlace>>(emptyList())
-    val discoveredPlaces: StateFlow<List<DiscoveredPlace>> = _discoveredPlaces.asStateFlow()
+    // --- Sound state -------------------------------------------------------------------------
 
-    private val _selectedCategories = MutableStateFlow<Set<String>>(
-        setOf(
-            CategoryRule.CATEGORY_WORSHIP,
-            CategoryRule.CATEGORY_THEATER,
-            CategoryRule.CATEGORY_OFFICE,
-            CategoryRule.CATEGORY_CAFE,
-            CategoryRule.CATEGORY_LIBRARY,
-            CategoryRule.CATEGORY_COLLEGE,
-            CategoryRule.CATEGORY_HEALTHCARE
-        )
-    )
+    private val audioManager = application.getSystemService(AudioManager::class.java)
+    private val notificationManager = application.getSystemService(NotificationManager::class.java)
+    private val _ringer = MutableStateFlow(readRinger())
+
+    private fun readRinger(): Pair<Int, Boolean> =
+        audioManager.ringerMode to (notificationManager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL)
+
+    private val soundReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            _ringer.value = readRinger()
+        }
+    }
+
+    val soundState: StateFlow<SoundState> = combine(_ringer, zones) { (mode, dnd), zoneList ->
+        SoundState(mode, dnd, zoneList.filter { it.isActive && it.currentlySilenced })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, SoundState(_ringer.value.first, _ringer.value.second, emptyList()))
+
+    // --- Permissions -------------------------------------------------------------------------
+
+    private val _permissions = MutableStateFlow(PermissionHandler.checkPermissions(application))
+    val permissionStatus: StateFlow<PermissionStatus> = _permissions.asStateFlow()
+
+    /** Optional setup steps the user chose to skip ("Not now"). */
+    private val _dismissedSteps = MutableStateFlow(prefs.getStringSet(KEY_DISMISSED_STEPS, emptySet()).orEmpty())
+    val dismissedSteps: StateFlow<Set<String>> = _dismissedSteps.asStateFlow()
+
+    fun dismissStep(step: com.silentzone.ui.permission.SetupStep) {
+        if (step.required) return
+        val next = _dismissedSteps.value + step.name
+        _dismissedSteps.value = next
+        prefs.edit().putStringSet(KEY_DISMISSED_STEPS, next).apply()
+    }
+
+    // --- Nearby discovery --------------------------------------------------------------------
+
+    private val _selectedCategories = MutableStateFlow(SmartCategoryManager.ALL_CATEGORIES)
     val selectedCategories: StateFlow<Set<String>> = _selectedCategories.asStateFlow()
 
-    private var scanJob: kotlinx.coroutines.Job? = null
-
-    private fun clearScan() {
-        scanJob?.cancel()
-        _discoveredPlaces.value = emptyList()
-        _isScanningPlaces.value = false
-        _scanStatusMessage.value = "Search again to apply the selected filters."
-    }
-
-    fun toggleCategoryFilter(categoryKey: String) {
-        val current = _selectedCategories.value.toMutableSet()
-        if (current.contains(categoryKey)) {
-            if (current.size > 1) { // Keep at least one category selected
-                current.remove(categoryKey)
-            }
-        } else {
-            current.add(categoryKey)
-        }
-        clearScan()
-        _selectedCategories.value = current
-    }
-
-    private val _searchRadius = MutableStateFlow(1500)
+    private val _searchRadius = MutableStateFlow(1000)
     val searchRadius: StateFlow<Int> = _searchRadius.asStateFlow()
 
-    fun setSearchRadius(radius: Int) {
-        clearScan()
-        _searchRadius.value = radius.coerceIn(300, 5000)
-    }
+    private val _places = MutableStateFlow<List<DiscoveredPlace>>(emptyList())
+    val discoveredPlaces: StateFlow<List<DiscoveredPlace>> = _places.asStateFlow()
 
-    private val _isScanningPlaces = MutableStateFlow(false)
-    val isScanningPlaces: StateFlow<Boolean> = _isScanningPlaces.asStateFlow()
+    private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)
+    val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
-    private val _scanStatusMessage = MutableStateFlow("")
-    val scanStatusMessage: StateFlow<String> = _scanStatusMessage.asStateFlow()
-
-    private val _permissionStatus = MutableStateFlow(PermissionHandler.checkPermissions(application))
-    val permissionStatus: StateFlow<PermissionStatus> = _permissionStatus.asStateFlow()
+    private var scanJob: Job? = null
 
     init {
-        viewModelScope.launch {
-            categoryRuleRepo.initializeDefaults()
-            // Clean up any legacy auto-detected rows from silence_zones table
-            silenceZoneRepo.purgeAutoDetectedZones()
+        ContextCompat.registerReceiver(
+            application, soundReceiver,
+            IntentFilter().apply {
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
-            // Fetch initial location for foreground HUD if service is in standby
-            launch {
-                val loc = locationHelper.getCurrentLocation()
-                if (loc != null) {
-                    _fallbackLocation.value = loc
+        viewModelScope.launch {
+            app.categoryRuleRepository.initializeDefaults()
+            zoneRepo.purgeAutoDetectedZones() // rows from the retired auto-enrol feature
+        }
+        viewModelScope.launch {
+            locationHelper.getCurrentLocation()?.let { _fallbackLocation.value = it }
+        }
+        // Keep the realtime service in step with what is enabled.
+        viewModelScope.launch {
+            combine(zones, alarms) { z, a -> z.count { it.isActive } to a.count { it.isArmed && !it.hasTriggeredThisTrip } }
+                .distinctUntilChanged()
+                .collect { (zoneCount, alarmCount) ->
+                    LocationMonitorController.syncMonitoringState(getApplication(), zoneCount, alarmCount)
                 }
-            }
-
-            // Auto-sync real-time monitoring service directly from Room database flows
-            kotlinx.coroutines.flow.combine(
-                silenceZoneRepo.manualZones,
-                travelAlarmRepo.allAlarms,
-                categoryRuleRepo.allRules
-            ) { zones, alarms, rules ->
-                Triple(
-                    zones.count { it.isActive },
-                    alarms.count { it.isArmed },
-                    rules.count { it.isEnabled }
-                )
-            }.collect { (activeZonesCount, armedAlarmsCount, enabledRulesCount) ->
-                com.silentzone.location.LocationMonitorController.syncMonitoringState(
-                    getApplication(),
-                    activeZonesCount,
-                    armedAlarmsCount,
-                    enabledRulesCount
-                )
+        }
+        // Background permission newly granted (or first launch with it): register geofences and
+        // catch up on anything missed.
+        viewModelScope.launch {
+            permissionStatus.map { it.canRunInBackground }.distinctUntilChanged().collect { canRun ->
+                if (canRun) TrackingCoordinator.reconcile(getApplication(), TrackingCoordinator.Reason.PERMISSION_CHANGED)
             }
         }
     }
 
-    fun refreshCurrentLocation() {
-        viewModelScope.launch {
-            val loc = locationHelper.getCurrentLocation()
-            if (loc != null) {
-                _fallbackLocation.value = loc
-            }
-        }
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(soundReceiver) }
+        super.onCleared()
     }
 
-    fun refreshPermissions() {
-        _permissionStatus.value = PermissionHandler.checkPermissions(getApplication())
-        viewModelScope.launch {
-            if (app.geofenceManager.hasRequiredPermissions()) {
-                silenceZoneRepo.syncGeofences()
-                travelAlarmRepo.syncGeofences()
-            }
-            com.silentzone.location.LocationMonitorController.syncMonitoringState(
-                getApplication(), silenceZoneRepo.getActiveZones().size,
-                travelAlarmRepo.getArmedAlarms().size
-            )
-        }
+    /** Called from onResume: permissions and sound can change while we were away. */
+    fun refresh() {
+        _permissions.value = PermissionHandler.checkPermissions(getApplication())
+        _ringer.value = readRinger()
+        viewModelScope.launch { locationHelper.getCurrentLocation()?.let { _fallbackLocation.value = it } }
     }
 
-    suspend fun getCurrentLocation(): Location? {
-        return userLocation.value ?: locationHelper.getCurrentLocation()
-    }
+    /**
+     * "Use where I am now": a fix measured moments ago, never an old cached one (a stale fix would
+     * save the place somewhere the user isn't).
+     */
+    suspend fun currentLocation(): Location? =
+        freshLocationOrNull() ?: locationHelper.getFreshHighAccuracyLocation(timeoutMs = 8_000L)?.takeIf { it.isFresh(FRESH_FOR_SAVE_MS) }
 
-    fun addSilenceZone(
-        name: String,
-        latitude: Double,
-        longitude: Double,
-        radius: Float,
-        dwellMinutes: Int,
-        targetMode: Int = android.media.AudioManager.RINGER_MODE_VIBRATE
-    ) {
+    /** The live location if it is recent enough to pre-fill an editor, else null. */
+    fun freshLocationOrNull(): Location? = userLocation.value?.takeIf { it.isFresh(FRESH_FOR_SAVE_MS) }
+
+    private fun Location.isFresh(maxAgeMs: Long): Boolean =
+        SystemClock.elapsedRealtime() - elapsedRealtimeNanos / 1_000_000L <= maxAgeMs
+
+    // --- Zone actions ------------------------------------------------------------------------
+
+    fun saveZone(draft: ZoneDraft) {
+        val lat = draft.latitude ?: return
+        val lng = draft.longitude ?: return
         viewModelScope.launch {
-            DeletedPlacesStore.unmarkPlaceDeleted(getApplication(), name, latitude, longitude)
+            DeletedPlacesStore.unmarkPlaceDeleted(getApplication(), draft.name, lat, lng)
             val zone = SilenceZone(
-                name = name,
-                latitude = latitude,
-                longitude = longitude,
-                radius = radius,
-                dwellMinutes = dwellMinutes,
-                isActive = true,
-                targetMode = targetMode
+                id = draft.id,
+                name = draft.name.trim(),
+                latitude = lat,
+                longitude = lng,
+                radius = draft.radius.coerceIn(ProximityPolicy.MIN_RADIUS_METERS, 2000f),
+                dwellMinutes = draft.dwellMinutes.coerceIn(0, 60),
+                isActive = draft.isActive,
+                targetMode = draft.targetMode,
+                category = draft.category
             )
-            silenceZoneRepo.insertZone(zone)
+            if (draft.id == 0L) zoneRepo.insertZone(zone) else zoneRepo.updateZone(zone)
         }
     }
 
-    fun toggleSilenceZoneActive(zone: SilenceZone) {
+    fun setZoneActive(zone: SilenceZone, active: Boolean) {
+        viewModelScope.launch { zoneRepo.setActive(zone, active) }
+    }
+
+    fun restoreSoundNow(zone: SilenceZone) {
+        viewModelScope.launch { zoneRepo.manualCancelSilence(zone) }
+    }
+
+    fun deleteZone(zone: SilenceZone) {
         viewModelScope.launch {
-            silenceZoneRepo.toggleActive(zone)
+            DeletedPlacesStore.markPlaceDeleted(getApplication(), zone.name, zone.latitude, zone.longitude)
+            zoneRepo.deleteZone(zone)
         }
     }
 
-    fun manualCancelSilence(zone: SilenceZone) {
-        viewModelScope.launch {
-            silenceZoneRepo.manualCancelSilence(zone)
-        }
-    }
-
-    fun updateSilenceZone(zone: SilenceZone) {
+    fun undoDeleteZone(zone: SilenceZone) {
         viewModelScope.launch {
             DeletedPlacesStore.unmarkPlaceDeleted(getApplication(), zone.name, zone.latitude, zone.longitude)
-            silenceZoneRepo.updateZone(zone)
+            zoneRepo.insertZone(zone.copy(id = 0L, currentlySilenced = false))
         }
     }
 
-    fun deleteSilenceZone(zone: SilenceZone) {
-        viewModelScope.launch {
-            try {
-                DeletedPlacesStore.markPlaceDeleted(getApplication(), zone.name, zone.latitude, zone.longitude)
-                silenceZoneRepo.deleteZone(zone)
-            } catch (e: Exception) {
-                android.util.Log.e("DashboardViewModel", "Error deleting silence zone", e)
-            }
-        }
+    /** Pre-fills a new zone from a discovered place using that category's sensible defaults. */
+    suspend fun draftFor(place: DiscoveredPlace): ZoneDraft {
+        val rule = discovery.defaultsFor(place.categoryKey)
+        return ZoneDraft(
+            name = place.name,
+            latitude = place.latitude,
+            longitude = place.longitude,
+            radius = rule?.defaultRadius ?: 150f,
+            dwellMinutes = rule?.defaultDwell ?: 0,
+            targetMode = ZoneSoundMode.normalize(rule?.targetMode ?: ZoneSoundMode.VIBRATE),
+            category = place.categoryKey
+        )
     }
 
-    fun addTravelAlarm(
-        name: String,
-        latitude: Double,
-        longitude: Double,
-        radius: Float,
-        vibrationOnly: Boolean = false,
-        ringtoneUri: String? = null,
-        ringtoneTitle: String? = "Default Alarm Tone"
-    ) {
+    // --- Alarm actions -----------------------------------------------------------------------
+
+    fun saveAlarm(draft: AlarmDraft) {
+        val lat = draft.latitude ?: return
+        val lng = draft.longitude ?: return
         viewModelScope.launch {
             val alarm = TravelAlarm(
-                name = name,
-                latitude = latitude,
-                longitude = longitude,
-                radius = radius,
+                id = draft.id,
+                name = draft.name.trim(),
+                latitude = lat,
+                longitude = lng,
+                radius = draft.radius.coerceIn(ProximityPolicy.MIN_RADIUS_METERS, 5000f),
                 isArmed = true,
                 hasTriggeredThisTrip = false,
-                vibrationOnly = vibrationOnly,
-                ringtoneUri = ringtoneUri,
-                ringtoneTitle = ringtoneTitle ?: "Default Alarm Tone"
+                vibrationOnly = draft.vibrationOnly,
+                ringtoneUri = draft.ringtoneUri,
+                ringtoneTitle = draft.ringtoneTitle
             )
-            travelAlarmRepo.insertAlarm(alarm)
-            com.silentzone.location.LocationMonitorController.startMonitoring(getApplication())
+            if (draft.id == 0L) alarmRepo.insertAlarm(alarm) else alarmRepo.updateAlarm(alarm)
         }
     }
 
-    fun updateTravelAlarm(alarm: TravelAlarm) {
-        viewModelScope.launch {
-            travelAlarmRepo.updateAlarm(alarm)
-            if (alarm.isArmed) {
-                com.silentzone.location.LocationMonitorController.startMonitoring(getApplication())
-            }
-        }
+    fun setAlarmArmed(alarm: TravelAlarm, armed: Boolean) {
+        viewModelScope.launch { alarmRepo.setArmed(alarm, armed) }
     }
 
-    fun toggleTravelAlarmArmed(alarm: TravelAlarm) {
-        viewModelScope.launch {
-            travelAlarmRepo.toggleArmed(alarm)
-            if (!alarm.isArmed) {
-                com.silentzone.location.LocationMonitorController.startMonitoring(getApplication())
-            }
-        }
+    fun deleteAlarm(alarm: TravelAlarm) {
+        viewModelScope.launch { alarmRepo.deleteAlarm(alarm) }
     }
 
-    fun resetTravelAlarm(alarm: TravelAlarm) {
-        viewModelScope.launch {
-            travelAlarmRepo.resetAlarm(alarm)
-            com.silentzone.location.LocationMonitorController.startMonitoring(getApplication())
-        }
+    fun undoDeleteAlarm(alarm: TravelAlarm) {
+        viewModelScope.launch { alarmRepo.insertAlarm(alarm.copy(id = 0L, isArmed = false)) }
     }
 
-    fun deleteTravelAlarm(alarm: TravelAlarm) {
-        viewModelScope.launch {
-            try {
-                travelAlarmRepo.deleteAlarm(alarm)
-            } catch (e: Exception) {
-                android.util.Log.e("DashboardViewModel", "Error deleting travel alarm", e)
-            }
+    // --- Nearby ------------------------------------------------------------------------------
+
+    fun toggleCategory(key: String) {
+        val current = _selectedCategories.value
+        _selectedCategories.value = when {
+            key !in current -> current + key
+            current.size > 1 -> current - key
+            else -> current // keep at least one
         }
+        invalidateScan()
     }
 
-    // --- Smart Category Methods ---
-
-    fun toggleCategoryRuleEnabled(rule: CategoryRule) {
-        viewModelScope.launch {
-            val newEnabled = !rule.isEnabled
-            categoryRuleRepo.setEnabled(rule.categoryKey, newEnabled)
-            if (newEnabled) {
-                com.silentzone.location.LocationMonitorController.startMonitoring(getApplication())
-
-                // Instant Zero-Effort Background Discovery for Auto-Protect places tab
-                launch {
-                    _scanStatusMessage.value = "Scanning surrounding ${rule.displayName} places..."
-                    val loc = userLocation.value ?: getCurrentLocation() ?: locationHelper.getCurrentLocation()
-                    val lat = loc?.latitude ?: 12.9716
-                    val lng = loc?.longitude ?: 77.5946
-                    val places = smartCategoryManager.discoverPlaces(latitude = lat, longitude = lng, context = getApplication())
-                    _discoveredPlaces.value = places
-                    _scanStatusMessage.value = "Discovered surrounding ${rule.displayName} places."
-                }
-            }
-        }
+    fun setSearchRadius(meters: Int) {
+        if (meters == _searchRadius.value) return
+        _searchRadius.value = meters.coerceIn(300, 5000)
+        invalidateScan()
     }
 
-    fun setCategoryRuleTargetMode(rule: CategoryRule, targetMode: Int) {
-        viewModelScope.launch {
-            categoryRuleRepo.setTargetMode(rule.categoryKey, targetMode)
-        }
-    }
-
-    fun updateCategoryRuleSettings(rule: CategoryRule, radius: Float, dwellMinutes: Int) {
-        viewModelScope.launch {
-            val updated = rule.copy(defaultRadius = radius, defaultDwell = dwellMinutes)
-            categoryRuleRepo.updateRule(updated)
-        }
-    }
-
-    fun scanNearbyQuietPlaces(
-        radiusMeters: Int = _searchRadius.value,
-        categories: Set<String> = _selectedCategories.value
-    ) {
+    private fun invalidateScan() {
         scanJob?.cancel()
+        _places.value = emptyList()
+        _scanState.value = ScanState.Idle
+    }
+
+    fun scanNearby() {
+        scanJob?.cancel()
+        val radius = _searchRadius.value
+        val categories = _selectedCategories.value
         scanJob = viewModelScope.launch {
-            if (categories.isEmpty()) {
-                _scanStatusMessage.value = "Please select at least one category to search."
-                return@launch
-            }
-            val searchRadius = radiusMeters.coerceIn(300, 5000)
-            _isScanningPlaces.value = true
-            _discoveredPlaces.value = emptyList()
-            _scanStatusMessage.value = "Acquiring GPS location and scanning within ${searchRadius}m..."
+            _scanState.value = ScanState.Searching
+            _places.value = emptyList()
             try {
-                val candidate = locationHelper.getFreshHighAccuracyLocation(timeoutMs = 5000L)
-                    ?: userLocation.value
-                    ?: locationHelper.getCurrentLocation()
-                val loc = candidate?.takeIf {
-                    com.silentzone.location.ProximityPolicy.usableFix(it.hasAccuracy(), it.accuracy,
-                        android.os.SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000L)
-                }
-                if (loc == null) {
-                    _scanStatusMessage.value = "A fresh, accurate GPS location is needed. Enable precise location and try again."
+                val fix = (locationHelper.getFreshHighAccuracyLocation(timeoutMs = 6_000L) ?: userLocation.value)
+                    ?.takeIf {
+                        val age = SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000L
+                        ProximityPolicy.usableForRecovery(it.hasAccuracy(), it.accuracy, age)
+                    }
+                if (fix == null) {
+                    _scanState.value = ScanState.Failed(ScanState.Failed.Reason.NO_LOCATION)
                     return@launch
                 }
-                val places = smartCategoryManager.discoverPlaces(
-                    latitude = loc.latitude,
-                    longitude = loc.longitude,
-                    radiusMeters = searchRadius,
-                    selectedCategories = categories,
-                    context = getApplication()
-                )
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                _discoveredPlaces.value = places
-                _scanStatusMessage.value = if (places.isEmpty()) {
-                    "No places found within ${searchRadius}m. Try expanding the radius or changing categories."
-                } else {
-                    "Found ${places.size} places within ${searchRadius}m · GPS ±${loc.accuracy.toInt()}m. Tap a place to configure it."
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                _scanStatusMessage.value = "Search failed. Check your connection and try again."
-            } finally {
-                // A cancelled older scan must not reset the replacement scan's loading state.
-                if (kotlinx.coroutines.currentCoroutineContext().isActive) {
-                    _isScanningPlaces.value = false
-                }
+                val found = discovery.discoverPlaces(fix.latitude, fix.longitude, radius, categories, getApplication())
+                _places.value = found
+                _scanState.value = ScanState.Done(found.size, radius)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _scanState.value = ScanState.Failed(ScanState.Failed.Reason.NETWORK)
             }
         }
+    }
+
+    companion object {
+        private const val KEY_THEME = "theme_mode"
+        private const val KEY_DISMISSED_STEPS = "dismissed_setup_steps"
+        private const val FRESH_FOR_SAVE_MS = 2 * 60_000L
+        val CATEGORY_LABELS = linkedMapOf(
+            CategoryRule.CATEGORY_WORSHIP to "Worship",
+            CategoryRule.CATEGORY_THEATER to "Cinemas",
+            CategoryRule.CATEGORY_LIBRARY to "Libraries",
+            CategoryRule.CATEGORY_OFFICE to "Offices",
+            CategoryRule.CATEGORY_COLLEGE to "Colleges",
+            CategoryRule.CATEGORY_HEALTHCARE to "Hospitals",
+            CategoryRule.CATEGORY_CAFE to "Cafés"
+        )
     }
 }

@@ -223,3 +223,13 @@
 - **4. Verification:**
   - Ran `gradlew.bat testDebugUnitTest`: 100% passing across all 25 unit test tasks.
   - Ran `gradlew.bat assembleDebug`: compiled and packaged release-ready debug APK in 6s with zero errors.
+
+## 2026-11-05 — Release hardening and "house lights" redesign (v1.1.0)
+- **Sound restore is now exact:** `SoundProfileManager` snapshots ringer mode, DND filter and ring volume on the first zone and restores them on the last exit (it used to force Normal + DND off + 75% notification volume). Overlapping zones keep the strictest mode; Silent/DND fall back to vibrate without DND access.
+- **One transition path:** new `ZoneTransitions` is used by the realtime service, geofence receiver and recovery; dwell timers persist in `zone_tracking_states`, survive process death and are no longer reset by one bad indoor fix.
+- **Battery:** `RealtimeLocationService` switches between GPS (near a boundary), balanced 20 s and balanced 60 s tiers (`ProximityPolicy.tierFor`); it used to run high-accuracy GPS every 3 s forever.
+- **Recovery:** boot, app update and watchdog all go through `TrackingCoordinator`, which repairs stale holds, re-registers geofences and only acts on a fix under 2 minutes old.
+- **Alarm:** vibration uses alarm usage (works in Battery Saver), audio falls back safely, 10-minute auto-stop with a notification, foreground-first start, fallback notification if the service can't start, Android 14 full-screen-intent check.
+- **Play policy:** removed Google tile scraping (now OSM tiles with attribution and an identifying User-Agent), `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the unused Maps SDK and API-key placeholder; discovery no longer bursts Nominatim/Photon.
+- **Redesign:** velvet/lilac/brass palette, serif + sans type, live sound glyph hero, setup checklist, inset grouped lists, bottom-sheet editors, undo on delete, splash screen, adaptive + monochrome launcher icon.
+- **Tests:** 38 unit tests (16 new: sound restore, overlap holds, dwell persistence, hidden-place matching, power tiers) + 29 standalone policy checks.

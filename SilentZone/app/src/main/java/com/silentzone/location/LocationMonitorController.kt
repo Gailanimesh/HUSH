@@ -55,11 +55,7 @@ object LocationMonitorController {
             val intent = Intent(context, RealtimeLocationService::class.java).apply {
                 action = RealtimeLocationService.ACTION_START_MONITORING
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, intent)
-            } else {
-                context.startService(intent)
-            }
+            ContextCompat.startForegroundService(context, intent)
             Log.d(TAG, "Requested RealtimeLocationService start.")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start RealtimeLocationService safely: ${e.message}")

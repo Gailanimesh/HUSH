@@ -1,90 +1,77 @@
 package com.silentzone.data.repository
 
 import com.silentzone.data.db.SilenceZoneDao
+import com.silentzone.data.db.ZoneTrackingStateDao
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.geofence.GeofenceManager
+import com.silentzone.location.RealtimeLocationService
 import com.silentzone.sound.SoundProfileManager
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.withLock
 
 class SilenceZoneRepository(
     private val silenceZoneDao: SilenceZoneDao,
+    private val trackingStateDao: ZoneTrackingStateDao,
     private val geofenceManager: GeofenceManager,
     private val soundProfileManager: SoundProfileManager
 ) {
 
-    val allZones: Flow<List<SilenceZone>> = silenceZoneDao.getAllZones()
     val manualZones: Flow<List<SilenceZone>> = silenceZoneDao.getManualZones()
 
     suspend fun getActiveZones(): List<SilenceZone> = silenceZoneDao.getActiveZones()
-    suspend fun getActiveManualZones(): List<SilenceZone> = silenceZoneDao.getActiveManualZones()
     suspend fun purgeAutoDetectedZones(): Int = silenceZoneDao.purgeAutoDetectedZones()
 
-    suspend fun getZoneById(id: Long): SilenceZone? = silenceZoneDao.getZoneById(id)
-
     suspend fun insertZone(zone: SilenceZone): Long {
-        val id = silenceZoneDao.insert(zone)
-        val created = zone.copy(id = id)
-        if (created.isActive) {
-            geofenceManager.addSilenceZoneGeofence(created)
-        }
+        val id = silenceZoneDao.insert(zone.copy(id = 0L, currentlySilenced = false))
+        if (zone.isActive) geofenceManager.addSilenceZoneGeofence(zone.copy(id = id))
         return id
     }
 
-    suspend fun updateZone(zone: SilenceZone) {
-        silenceZoneDao.update(zone)
-        if (zone.isActive) {
-            geofenceManager.addSilenceZoneGeofence(zone)
-        } else {
-            geofenceManager.removeSilenceZoneGeofence(zone.id)
-        }
+    /**
+     * Saves edits. The zone is released first if it was holding the phone quiet, so a changed
+     * location, radius or sound mode is re-evaluated from a clean state on the next fix.
+     */
+    suspend fun updateZone(zone: SilenceZone) = RealtimeLocationService.transitionMutex.withLock {
+        val stored = silenceZoneDao.getZoneById(zone.id)
+        if (stored?.currentlySilenced == true) soundProfileManager.releaseZoneAndRestore(zone.id)
+        trackingStateDao.delete(zone.id)
+        silenceZoneDao.update(zone.copy(currentlySilenced = false))
+        if (zone.isActive) geofenceManager.addSilenceZoneGeofence(zone)
+        else geofenceManager.removeSilenceZoneGeofence(zone.id)
     }
 
-    suspend fun toggleActive(zone: SilenceZone) {
-        val newStatus = !zone.isActive
-        silenceZoneDao.updateActiveStatus(zone.id, newStatus)
-        if (newStatus) {
+    suspend fun setActive(zone: SilenceZone, active: Boolean) = RealtimeLocationService.transitionMutex.withLock {
+        silenceZoneDao.updateActiveStatus(zone.id, active)
+        if (active) {
             geofenceManager.addSilenceZoneGeofence(zone.copy(isActive = true))
         } else {
             geofenceManager.removeSilenceZoneGeofence(zone.id)
-            if (zone.currentlySilenced) {
-                // If zone was currently muting the device, release and restore sound
-                val otherSilenced = silenceZoneDao.getSilencedZones().filter { it.id != zone.id }
-                soundProfileManager.releaseZoneAndRestore(zone.id, forceFullRestore = otherSilenced.isEmpty())
-                silenceZoneDao.updateSilenceState(zone.id, false, zone.priorRingerMode)
-            }
+            releaseIfHeld(zone.id)
+            trackingStateDao.delete(zone.id)
         }
     }
 
-    suspend fun manualCancelSilence(zone: SilenceZone) {
-        if (zone.currentlySilenced) {
-            val otherSilenced = silenceZoneDao.getSilencedZones().filter { it.id != zone.id }
-            soundProfileManager.releaseZoneAndRestore(zone.id, forceFullRestore = otherSilenced.isEmpty())
-            silenceZoneDao.updateSilenceState(zone.id, false, zone.priorRingerMode)
-        }
+    /** "Restore sound now" while still inside: lets go until the next time the zone is entered. */
+    suspend fun manualCancelSilence(zone: SilenceZone) = RealtimeLocationService.transitionMutex.withLock {
+        releaseIfHeld(zone.id)
     }
 
-    suspend fun deleteZone(zone: SilenceZone) {
-        try {
-            geofenceManager.removeSilenceZoneGeofence(zone.id)
-        } catch (e: Exception) {
-            android.util.Log.w("SilenceZoneRepo", "Non-fatal error removing geofence: ${e.message}")
-        }
-        try {
-            if (zone.currentlySilenced) {
-                val otherSilenced = silenceZoneDao.getSilencedZones().filter { it.id != zone.id }
-                soundProfileManager.releaseZoneAndRestore(zone.id, forceFullRestore = otherSilenced.isEmpty())
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("SilenceZoneRepo", "Non-fatal error restoring sound: ${e.message}")
-        }
-        // ALWAYS delete from database under all circumstances
+    suspend fun deleteZone(zone: SilenceZone) = RealtimeLocationService.transitionMutex.withLock {
+        geofenceManager.removeSilenceZoneGeofence(zone.id)
+        releaseIfHeld(zone.id)
+        trackingStateDao.delete(zone.id)
         silenceZoneDao.delete(zone)
     }
 
     suspend fun syncGeofences() {
-        val activeZones = silenceZoneDao.getActiveZones()
-        for (zone in activeZones) {
-            geofenceManager.addSilenceZoneGeofence(zone)
+        silenceZoneDao.getActiveZones().forEach { geofenceManager.addSilenceZoneGeofence(it) }
+    }
+
+    private suspend fun releaseIfHeld(zoneId: Long) {
+        val stored = silenceZoneDao.getZoneById(zoneId) ?: return
+        if (stored.currentlySilenced || zoneId in soundProfileManager.heldZoneIds()) {
+            soundProfileManager.releaseZoneAndRestore(zoneId)
+            silenceZoneDao.updateSilenceState(zoneId, false, stored.priorRingerMode)
         }
     }
 }

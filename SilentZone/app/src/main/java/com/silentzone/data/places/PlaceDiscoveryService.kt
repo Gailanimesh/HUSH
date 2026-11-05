@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -54,6 +55,9 @@ class PlaceDiscoveryService {
 
     companion object {
         private const val TAG = "PlaceDiscoveryService"
+        /** Identifies the app to OSM-based services, as their usage policies require. */
+        private val photonGate = kotlinx.coroutines.sync.Semaphore(2)
+        private const val USER_AGENT = "Hush/1.1 (Android; +https://github.com/Gailanimesh/personal-projects)"
         private val OVERPASS_SERVERS = listOf(
             "https://z.overpass-api.de/api/interpreter",
             "https://overpass-api.de/api/interpreter",
@@ -70,19 +74,29 @@ class PlaceDiscoveryService {
         private val reverseNameCache = LruCache<String, String>(64)
 
         // Comprehensive Regex Patterns for Flexible Place Matching & Regional Keywords
-        val REGEX_WORSHIP = Regex("(?i).*(church|cathedral|chapel|basilica|parish|temple|mandir|kovil|mosque|masjid|gurdwara|synagogue|ashram|monastery|prayer\\s+hall|place\\s+of\\s+worship|kavu|kshetram|ambalam|shrine|juma|dargah|makam|madrasa|convent|seminary|matha|bhavan|st\\.?\\s+[a-z]+|saint\\s+[a-z]+).*")
+        val REGEX_WORSHIP = Regex("(?i).*(church|cathedral|chapel|basilica|parish|temple|mandir|kovil|mosque|masjid|gurdwara|synagogue|ashram|monastery|prayer\\s+hall|place\\s+of\\s+worship|kavu|kshetram|ambalam|shrine|juma|dargah|makam|madrasa|convent|seminary|matha|bhavan|\\b(?:st|saint)\\.?\\s+[a-z]+).*")
         val REGEX_THEATER = Regex("(?i).*(cinema|theatre|theater|multiplex|cineplex|imax|picturehouse|movie|films|pvr|inox|cinepolis|talkies|screens).*")
         val REGEX_OFFICE = Regex("(?i).*(conference|convention|meeting|coworking|co-working|office|business\\s+center|business\\s+park|headquarters|auditorium|hall|bhavan|kendra|centre|center|chamber|corporation|panchayat|panchayath|municipality|taluk|collectorate|secretariat|complex|board|department|ministry|agency|bank|branch|financiers|fincorp|associates).*")
         val REGEX_CAFE = Regex("(?i).*(cafe|café|coffee|roasters|starbucks|tea\\s+house|tea\\s+lounge|espresso|bakery|bakers|bake\\s+house|bakes|tea\\s+stall|chai).*")
         val REGEX_LIBRARY = Regex("(?i).*(library|archive|reading\\s+room|book\\s+lounge|granthasala|reading\\s+club).*")
         val REGEX_COLLEGE = Regex("(?i).*(college|university|campus|academy|institute|polytechnic|school|hss|ghss|gvhss|vhss|lps|ups|glps|gups|vidyalaya|vidyapeeth|vidyaniketan|shiksha|gurukulam|kindergarten|playschool|nursery|iti|iit|iim|nit|institution|tuition).*")
-        val REGEX_HEALTHCARE = Regex("(?i).*(hospital|clinic|infirmary|medical|health|doctor|dr\\.?\\s+|dental|dentist|dispensary|ayurveda|homeo|care|phc|chc|wellness|rehab|diagnostics|pharmacy|chemist|druggist|labs|laboratory|ayush|opticals|eye\\s+care).*")
+        val REGEX_HEALTHCARE = Regex("(?i).*(hospital|clinic|infirmary|medical|health|doctor|dr\\.?\\s+|dental|dentist|dispensary|ayurveda|homeo|phc|chc|wellness|rehab|diagnostics|pharmacy|chemist|druggist|labs|laboratory|ayush|opticals|eye\\s+care|health\\s*care).*")
 
         // Regex patterns to filter out invalid non-venue names (roads, plus codes, door numbers, pin codes)
         private val REGEX_DOOR = Regex("(?i)^#?[0-9]+[0-9/\\-\\.,\\s]*[a-z]?[0-9/\\-\\.,\\s]*$")
         private val REGEX_DOOR_PREFIX = Regex("(?i)^(door|house|plot|flat|room|building|no|ward|survey|sy)\\.?\\s*([a-z\\.]+\\s*)?#?\\d+.*")
         private val REGEX_HIGHWAY = Regex("(?i)^[A-Z]{1,3}\\s*\\d+$")
         private val REGEX_PURE_ROAD_END = Regex("(?i).*\\b(road|street|lane|avenue|highway|bypass|cross|junction|expressway|colony|nagar)\\s*$")
+    }
+
+    /** Runs a lookup, turning failures into "no results" but never swallowing cancellation. */
+    private suspend fun <T> orEmpty(block: suspend () -> List<T>): List<T> = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Lookup failed: ${e.message}")
+        emptyList()
     }
 
     /**
@@ -137,22 +151,9 @@ class PlaceDiscoveryService {
         val allResults = mutableListOf<DiscoveredPlace>()
 
         coroutineScope {
-            // 1. Primary: Fast Nominatim Bounded Viewbox Search
-            val nominatimDeferred = async {
-                queryNominatimParallel(latitude, longitude, radiusMeters, enabledCategories, userLoc)
-            }
-
-            // 2. Parallel: Overpass API query with robust server failover & expanded tags
-            val overpassDeferred = async {
-                queryOverpassApi(latitude, longitude, radiusMeters, enabledCategories, userLoc)
-            }
-
-            // 3. Parallel: Photon category queries
-            val photonDeferred = async {
-                queryPhotonParallel(latitude, longitude, radiusMeters, enabledCategories, userLoc)
-            }
-
-            // 4. Parallel: Device Geocoder check (strictly filtered for valid institution premises)
+            // Overpass answers every category in one request. The on-device Geocoder runs alongside;
+            // Photon is only asked when Overpass is unreachable or empty, which keeps each scan to
+            // one or two requests per public service (their usage policies forbid bursts).
             val geocoderDeferred = async {
                 if (context != null) {
                     checkDeviceGeocoder(context, latitude, longitude, radiusMeters, enabledCategories, userLoc)
@@ -160,13 +161,12 @@ class PlaceDiscoveryService {
                     emptyList()
                 }
             }
+            val overpassList = orEmpty { queryOverpassApi(latitude, longitude, radiusMeters, enabledCategories, userLoc) }
+            val photonList = if (overpassList.isEmpty()) {
+                orEmpty { queryPhotonParallel(latitude, longitude, radiusMeters, enabledCategories, userLoc) }
+            } else emptyList()
+            val geocoderList = orEmpty { geocoderDeferred.await() }
 
-            val nominatimList = try { nominatimDeferred.await() } catch (e: Exception) { emptyList() }
-            val overpassList = try { overpassDeferred.await() } catch (e: Exception) { emptyList() }
-            val photonList = try { photonDeferred.await() } catch (e: Exception) { emptyList() }
-            val geocoderList = try { geocoderDeferred.await() } catch (e: Exception) { emptyList() }
-
-            allResults.addAll(nominatimList)
             allResults.addAll(overpassList)
             allResults.addAll(photonList)
             allResults.addAll(geocoderList)
@@ -287,7 +287,7 @@ class PlaceDiscoveryService {
                 requestMethod = "GET"
                 connectTimeout = 1200
                 readTimeout = 1200
-                setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
                 val response = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
@@ -330,7 +330,7 @@ class PlaceDiscoveryService {
                 requestMethod = "GET"
                 connectTimeout = 1200
                 readTimeout = 1200
-                setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
                 val response = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
@@ -442,7 +442,7 @@ class PlaceDiscoveryService {
                 requestMethod = "GET"
                 connectTimeout = 1200
                 readTimeout = 1200
-                setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
                 val response = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
@@ -538,7 +538,7 @@ class PlaceDiscoveryService {
                 doOutput = true
                 connectTimeout = 1500
                 readTimeout = 1500
-                setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                setRequestProperty("User-Agent", USER_AGENT)
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             }
             OutputStreamWriter(conn.outputStream).use { it.write("data=" + URLEncoder.encode(query, "UTF-8")) }
@@ -596,8 +596,8 @@ class PlaceDiscoveryService {
             if (!exists) distinct.add(c)
         }
 
-        synchronized(poiCache) {
-            poiCache.put(cacheKey, distinct)
+        if (distinct.isNotEmpty()) {
+            synchronized(poiCache) { poiCache.put(cacheKey, distinct) }
         }
         if (distinct.isNotEmpty()) {
             synchronized(reverseNameCache) {
@@ -654,7 +654,7 @@ class PlaceDiscoveryService {
                 requestMethod = "GET"
                 connectTimeout = 2000
                 readTimeout = 2500
-                setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
                 val response = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
@@ -683,7 +683,7 @@ class PlaceDiscoveryService {
                 requestMethod = "GET"
                 connectTimeout = 2000
                 readTimeout = 2500
-                setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android; contact@silentzone.app)")
+                setRequestProperty("User-Agent", USER_AGENT)
             }
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
                 val response = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
@@ -710,119 +710,6 @@ class PlaceDiscoveryService {
         }
 
         return@withContext null
-    }
-
-    private suspend fun queryNominatimParallel(
-        lat: Double,
-        lon: Double,
-        radiusMeters: Int,
-        enabledCategories: Set<String>,
-        userLoc: Location
-    ): List<DiscoveredPlace> = coroutineScope {
-        val deltaLat = radiusMeters / 111000.0
-        val deltaLon = radiusMeters / (111000.0 * kotlin.math.cos(Math.toRadians(lat)))
-        val minLon = lon - deltaLon
-        val maxLon = lon + deltaLon
-        val minLat = lat - deltaLat
-        val maxLat = lat + deltaLat
-        val viewbox = String.format(Locale.US, "%.6f,%.6f,%.6f,%.6f", minLon, maxLat, maxLon, minLat)
-
-        val searchTerms = mutableListOf<Pair<String, String>>()
-        if (enabledCategories.contains(CategoryRule.CATEGORY_WORSHIP)) {
-            searchTerms.add("church" to CategoryRule.CATEGORY_WORSHIP)
-            searchTerms.add("temple" to CategoryRule.CATEGORY_WORSHIP)
-            searchTerms.add("mosque" to CategoryRule.CATEGORY_WORSHIP)
-        }
-        if (enabledCategories.contains(CategoryRule.CATEGORY_THEATER)) {
-            searchTerms.add("cinema" to CategoryRule.CATEGORY_THEATER)
-            searchTerms.add("theatre" to CategoryRule.CATEGORY_THEATER)
-        }
-        if (enabledCategories.contains(CategoryRule.CATEGORY_OFFICE)) {
-            searchTerms.add("office" to CategoryRule.CATEGORY_OFFICE)
-            searchTerms.add("conference" to CategoryRule.CATEGORY_OFFICE)
-        }
-        if (enabledCategories.contains(CategoryRule.CATEGORY_CAFE)) {
-            searchTerms.add("cafe" to CategoryRule.CATEGORY_CAFE)
-        }
-        if (enabledCategories.contains(CategoryRule.CATEGORY_LIBRARY)) {
-            searchTerms.add("library" to CategoryRule.CATEGORY_LIBRARY)
-        }
-        if (enabledCategories.contains(CategoryRule.CATEGORY_COLLEGE)) {
-            searchTerms.add("college" to CategoryRule.CATEGORY_COLLEGE)
-            searchTerms.add("school" to CategoryRule.CATEGORY_COLLEGE)
-            searchTerms.add("university" to CategoryRule.CATEGORY_COLLEGE)
-        }
-        if (enabledCategories.contains(CategoryRule.CATEGORY_HEALTHCARE)) {
-            searchTerms.add("hospital" to CategoryRule.CATEGORY_HEALTHCARE)
-            searchTerms.add("clinic" to CategoryRule.CATEGORY_HEALTHCARE)
-        }
-
-        val deferredList = searchTerms.map { (term, categoryKey) ->
-            async {
-                val results = mutableListOf<DiscoveredPlace>()
-                var conn: HttpURLConnection? = null
-                try {
-                    val encoded = URLEncoder.encode(term, "UTF-8")
-                    val url = URL("$NOMINATIM_URL?q=$encoded&format=json&bounded=1&viewbox=$viewbox&limit=15")
-                    conn = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 3500
-                        readTimeout = 4000
-                        setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android; contact@silentzone.app)")
-                    }
-                    if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                        val text = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                        val arr = org.json.JSONArray(text)
-                        for (i in 0 until arr.length()) {
-                            val obj = arr.getJSONObject(i)
-                            val osmClass = obj.optString("class", "")
-                            if (osmClass == "highway" || osmClass == "boundary" || osmClass == "place") continue
-
-                            val pLat = obj.optDouble("lat", 0.0)
-                            val pLon = obj.optDouble("lon", 0.0)
-                            if (pLat == 0.0 && pLon == 0.0) continue
-
-                            val displayName = obj.optString("display_name", "")
-                            val rawName = obj.optString("name", "").ifBlank {
-                                displayName.split(",").firstOrNull()?.trim() ?: ""
-                            }
-                            if (rawName.isBlank() || isInvalidVenueName(rawName)) continue
-
-                            val pLoc = Location("").apply {
-                                latitude = pLat
-                                longitude = pLon
-                            }
-                            val dist = userLoc.distanceTo(pLoc).roundToInt()
-                            if (dist > radiusMeters) continue
-
-                            val osmId = obj.optLong("osm_id", System.currentTimeMillis() + i)
-                            val osmType = obj.optString("type", term)
-                            val (catKey, catLabel) = classifyPlace(rawName, "amenity", osmType, categoryKey)
-                            val finalCatKey = catKey.ifBlank { categoryKey }
-                            val finalCatLabel = catLabel.ifBlank { getCategoryLabel(categoryKey) }
-
-                            results.add(
-                                DiscoveredPlace(
-                                    id = "nom_${finalCatKey}_${osmId}_$i",
-                                    name = rawName,
-                                    categoryKey = finalCatKey,
-                                    categoryLabel = finalCatLabel,
-                                    latitude = pLat,
-                                    longitude = pLon,
-                                    distanceMeters = dist,
-                                    type = osmType
-                                )
-                            )
-                        }
-                    }
-                } catch (ignored: Exception) {
-                } finally {
-                    try { conn?.disconnect() } catch (ignored: Exception) {}
-                }
-                results
-            }
-        }
-        deferredList.awaitAll().flatten()
     }
 
     private suspend fun queryPhotonParallel(
@@ -866,7 +753,8 @@ class PlaceDiscoveryService {
         }
 
         val deferredList = searchTasks.map { (term, defaultCategory) ->
-            async {
+            // At most two Photon requests in flight: the public instance asks for fair use.
+            async { photonGate.withPermit {
                 val results = mutableListOf<DiscoveredPlace>()
                 var connection: HttpURLConnection? = null
                 try {
@@ -876,7 +764,7 @@ class PlaceDiscoveryService {
                         requestMethod = "GET"
                         connectTimeout = 4000
                         readTimeout = 4000
-                        setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                        setRequestProperty("User-Agent", USER_AGENT)
                     }
                     if (connection.responseCode == HttpURLConnection.HTTP_OK) {
                         val text = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
@@ -887,7 +775,7 @@ class PlaceDiscoveryService {
                     try { connection?.disconnect() } catch (ignored: Exception) {}
                 }
                 results
-            }
+            } }
         }
 
         deferredList.awaitAll().flatten()
@@ -1010,7 +898,7 @@ class PlaceDiscoveryService {
                     connectTimeout = 3500
                     readTimeout = 5000
                     doOutput = true
-                    setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android; OpenStreetMap)")
+                    setRequestProperty("User-Agent", USER_AGENT)
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 }
 
@@ -1019,10 +907,9 @@ class PlaceDiscoveryService {
 
                 if (connection.responseCode == HttpURLConnection.HTTP_OK) {
                     val response = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
-                    val parsed = parseOverpassJson(response, userLoc, radius, enabledCategories)
-                    if (parsed.isNotEmpty()) {
-                        return parsed
-                    }
+                    // A successful answer is final, even if empty; trying the next mirror would
+                    // only repeat the same query.
+                    return parseOverpassJson(response, userLoc, radius, enabledCategories)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Overpass server query error on $endpoint: ${e.message}")
@@ -1325,7 +1212,7 @@ class PlaceDiscoveryService {
                         requestMethod = "GET"
                         connectTimeout = 3000
                         readTimeout = 3000
-                        setRequestProperty("User-Agent", "HushSilentZone/1.0 (Android)")
+                        setRequestProperty("User-Agent", USER_AGENT)
                     }
 
                     if (connection.responseCode == HttpURLConnection.HTTP_OK) {
@@ -1351,8 +1238,8 @@ class PlaceDiscoveryService {
                 if (!exists) combined.add(p)
             }
 
-            synchronized(searchCache) {
-                searchCache.put(cacheKey, combined)
+            if (combined.isNotEmpty()) {
+                synchronized(searchCache) { searchCache.put(cacheKey, combined) }
             }
             combined
         }

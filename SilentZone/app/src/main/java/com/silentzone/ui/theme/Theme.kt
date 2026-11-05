@@ -1,76 +1,147 @@
 package com.silentzone.ui.theme
 
+import android.app.Activity
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 
-enum class AppThemeMode {
-    SYSTEM,
-    LIGHT,
-    DARK
-}
+enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 
-private val DarkColorScheme = darkColorScheme(
-    primary = ElectricMint,
-    onPrimary = Color.Black,
-    primaryContainer = Color(0xFF132A22),
-    onPrimaryContainer = MintGlow,
-    secondary = SoftIris,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF1F1D36),
-    onSecondaryContainer = IrisGlow,
-    background = Color(0xFF0A0E17),
-    onBackground = Color(0xFFF9FAFB),
-    surface = Color(0xFF141A29),
-    onSurface = Color(0xFFF9FAFB),
-    surfaceVariant = Color(0xFF1E2638),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    outline = Color(0xFF2B354D)
+private val DarkScheme = darkColorScheme(
+    primary = LilacGlow,
+    onPrimary = Velvet,
+    primaryContainer = LilacDeep,
+    onPrimaryContainer = LilacGlow,
+    secondary = BrassGlow,
+    onSecondary = Velvet,
+    secondaryContainer = BrassDeep,
+    onSecondaryContainer = BrassGlow,
+    tertiary = BrassGlow,
+    background = Velvet,
+    onBackground = Chalk,
+    surface = Velvet,
+    onSurface = Chalk,
+    surfaceVariant = PlumRaised,
+    onSurfaceVariant = Dusk,
+    surfaceContainerLowest = Velvet,
+    surfaceContainerLow = Plum,
+    surfaceContainer = Plum,
+    surfaceContainerHigh = PlumRaised,
+    surfaceContainerHighest = PlumRaised,
+    outline = Seam,
+    outlineVariant = Seam,
+    error = EmberGlow,
+    onError = Velvet,
+    errorContainer = EmberDeep,
+    onErrorContainer = EmberGlow,
+    inverseSurface = Chalk,
+    inverseOnSurface = Velvet,
+    scrim = Velvet
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Emerald600,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFECFDF5),
-    onPrimaryContainer = Emerald600,
-    secondary = SoftIris,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEEF2FF),
-    onSecondaryContainer = Indigo600,
-    background = Color(0xFFF4F6F9),
-    onBackground = Color(0xFF0F172A),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFE2E8F0),
-    onSurfaceVariant = Color(0xFF64748B),
-    outline = Color(0xFFCBD5E1)
+private val LightScheme = lightColorScheme(
+    primary = LilacInk,
+    onPrimary = Paper,
+    primaryContainer = LilacWash,
+    onPrimaryContainer = LilacInk,
+    secondary = BrassInk,
+    onSecondary = Paper,
+    secondaryContainer = BrassWash,
+    onSecondaryContainer = BrassInk,
+    tertiary = BrassInk,
+    background = Mist,
+    onBackground = Ink,
+    surface = Mist,
+    onSurface = Ink,
+    surfaceVariant = PaperRaised,
+    onSurfaceVariant = Slate,
+    surfaceContainerLowest = Paper,
+    surfaceContainerLow = Paper,
+    surfaceContainer = Paper,
+    surfaceContainerHigh = PaperRaised,
+    surfaceContainerHighest = PaperRaised,
+    outline = Thread,
+    outlineVariant = Thread,
+    error = EmberInk,
+    onError = Paper,
+    errorContainer = EmberWash,
+    onErrorContainer = EmberInk,
+    inverseSurface = Ink,
+    inverseOnSurface = Mist,
+    scrim = Ink
 )
+
+/*
+ * Radii carry hierarchy: the hero panel is the softest (32), grouped lists 24, sheets 28,
+ * controls fully round. Nothing shares one default radius.
+ */
+private val HushShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(32.dp)
+)
+
+/** True when the user turned animations off (Settings › Accessibility › Remove animations). */
+val LocalReduceMotion = staticCompositionLocalOf { false }
 
 @Composable
 fun HushTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
-    val systemInDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
-        AppThemeMode.SYSTEM -> systemInDark
+    val dark = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.DARK -> true
         AppThemeMode.LIGHT -> false
     }
-    val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
+    val context = LocalContext.current
+    val reduceMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = HushTypography,
-        content = content
-    )
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalHushColors provides if (dark) DarkHushColors else LightHushColors,
+        LocalReduceMotion provides reduceMotion
+    ) {
+        MaterialTheme(
+            colorScheme = if (dark) DarkScheme else LightScheme,
+            typography = HushTypography,
+            shapes = HushShapes,
+            content = content
+        )
+    }
 }
 
-@Composable
-fun SilentZoneTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit
-) = HushTheme(themeMode = if (darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT, content = content)
+object Hush {
+    val colors: HushColors
+        @Composable @ReadOnlyComposable get() = LocalHushColors.current
+}

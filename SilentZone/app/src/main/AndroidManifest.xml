@@ -1,53 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Internet for Map tiles and Place Discovery -->
+    <!-- Map tiles and nearby-place search -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Location permissions for Geofencing -->
+    <!-- Zones and arrival alarms. Background access keeps them working with the app closed. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-    <!-- DND and Audio policy permission -->
+    <!-- Silent and Do Not Disturb zone modes -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-
-    <!-- Notification permission for Android 13+ -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Reboot resilience to re-register geofences -->
+    <!-- Re-register geofences after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Vibration for Feature B travel alarm -->
+    <!-- Arrival alarm: vibration, lock-screen alert, screen wake -->
     <uses-permission android:name="android.permission.VIBRATE" />
-
-    <!-- Foreground service for continuous alarm vibration/sound -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-
-    <!-- Permissions for 24/7 background reliability, screen turn-on and alarm popup -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- Location is required; GPS hardware is preferred but not mandatory. -->
+    <uses-feature android:name="android.hardware.location" android:required="true" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
         android:name=".SilentZoneApp"
-        android:allowBackup="true"
-        android:icon="@drawable/ic_hush_logo"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_hush_logo"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
-
-        <!-- Google Maps Android API Key -->
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="@string/google_maps_key" />
+        android:enableOnBackInvokedCallback="true"
+        android:theme="@style/Theme.Hush"
+        tools:targetApi="34">
 
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Hush.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -55,7 +55,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Dedicated Full-Screen Alarm Popup Activity (turns on screen, shows over lock screen) -->
+        <!-- Lock-screen arrival alert -->
         <activity
             android:name=".alarm.AlarmAlertActivity"
             android:exported="false"
@@ -64,14 +64,13 @@
             android:launchMode="singleTask"
             android:taskAffinity="com.silentzone.alarm.popup"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+            android:theme="@style/Theme.Hush" />
 
-        <!-- Receiver for Geofence Transitions (DWELL, EXIT, ENTER) -->
         <receiver
             android:name=".geofence.GeofenceBroadcastReceiver"
             android:exported="false" />
 
-        <!-- Receiver for Re-registering geofences after reboot -->
+        <!-- Boot and app-update recovery -->
         <receiver
             android:name=".receiver.BootReceiver"
             android:exported="true">
@@ -81,27 +80,23 @@
             </intent-filter>
         </receiver>
 
-        <!-- Watchdog receiver for 24/7 background location resilience -->
         <receiver
             android:name=".location.WatchdogReceiver"
             android:exported="false" />
 
-        <!-- Receiver for notification actions (Dismiss travel alarm) -->
         <receiver
             android:name=".alarm.TravelAlarmDismissReceiver"
             android:exported="false" />
 
-        <!-- Service for ongoing travel alarm vibration -->
         <service
             android:name=".alarm.AlarmVibrationService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Transit destination arrival alarm" />
+                android:value="Arrival alarm: rings and vibrates until the user stops it when they reach a saved transit destination" />
         </service>
 
-        <!-- Service for active real-time location monitoring and instant zone transitions -->
         <service
             android:name=".location.RealtimeLocationService"
             android:exported="false"

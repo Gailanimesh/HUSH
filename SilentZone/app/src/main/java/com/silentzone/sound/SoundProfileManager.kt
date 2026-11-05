@@ -4,36 +4,65 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.media.AudioManager
-import android.os.Build
 import android.util.Log
 
 /**
- * Manages phone ringer transitions between Normal and Silent/Vibrate/DND modes.
- *
- * Provides persistent pre-entry state retention (ringer mode, interruption filter, volume)
- * backed by SharedPreferences so that returning from zones faithfully restores the phone's
- * exact prior state without race conditions or overwrites across multiple zones or dual receivers.
+ * Sound modes a zone can apply. Values 0/1 intentionally match
+ * AudioManager.RINGER_MODE_SILENT / RINGER_MODE_VIBRATE so rows written by older builds stay valid.
  */
 object ZoneSoundMode {
-    const val SILENT = 0                  // Ringer Silent (no ring, no vibrate)
-    const val VIBRATE = 1                 // Ringer Vibrate (vibrates on calls & alerts)
-    const val DO_NOT_DISTURB = 3          // Do Not Disturb (DND)
+    const val SILENT = 0
+    const val VIBRATE = 1
+    const val DO_NOT_DISTURB = 3
 
-    fun getLabel(mode: Int): String {
-        return when (mode) {
-            SILENT -> "Silent"
-            VIBRATE -> "Vibrate"
-            DO_NOT_DISTURB, 4, 5 -> "Do Not Disturb"
-            else -> "Vibrate"
-        }
+    // Written by earlier builds; still honoured so existing zones keep their behaviour.
+    const val LEGACY_DND_TOTAL_SILENCE = 4
+    const val LEGACY_DND_ALARMS_ONLY = 5
+
+    /** Collapses legacy values onto the three modes the UI offers. */
+    fun normalize(mode: Int): Int = when (mode) {
+        SILENT -> SILENT
+        DO_NOT_DISTURB, LEGACY_DND_TOTAL_SILENCE, LEGACY_DND_ALARMS_ONLY -> DO_NOT_DISTURB
+        else -> VIBRATE
+    }
+
+    fun getLabel(mode: Int): String = when (normalize(mode)) {
+        SILENT -> "Silent"
+        DO_NOT_DISTURB -> "Do Not Disturb"
+        else -> "Vibrate"
+    }
+
+    /** Silent and DND need "Do Not Disturb access"; vibrate works without it. */
+    fun needsPolicyAccess(mode: Int): Boolean = normalize(mode) != VIBRATE
+
+    /** Higher wins when several overlapping zones hold the phone at once. */
+    internal fun strictness(mode: Int): Int = when (mode) {
+        LEGACY_DND_TOTAL_SILENCE -> 5
+        LEGACY_DND_ALARMS_ONLY -> 4
+        DO_NOT_DISTURB -> 3
+        SILENT -> 2
+        else -> 1
     }
 }
 
-class SoundProfileManager(private val context: Context) {
+/**
+ * Owns every ringer / Do-Not-Disturb change the app makes.
+ *
+ * - The phone's real state is snapshotted when the first zone takes hold and restored exactly
+ *   (ringer mode, interruption filter, ring volume) when the last zone lets go. Nothing is forced
+ *   to "Normal": a phone that was on vibrate before entering goes back to vibrate.
+ * - Each zone registers a hold with its own mode. While several zones overlap the strictest
+ *   mode is applied; releasing one re-applies the strictest of the rest.
+ * - State lives in SharedPreferences so it survives process death and reboots.
+ */
+class SoundProfileManager(context: Context) {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val notificationManager =
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     companion object {
         private const val TAG = "SoundProfileManager"
@@ -42,300 +71,233 @@ class SoundProfileManager(private val context: Context) {
         private const val KEY_ORIGINAL_RINGER_MODE = "original_ringer_mode"
         private const val KEY_ORIGINAL_FILTER = "original_interruption_filter"
         private const val KEY_ORIGINAL_RING_VOL = "original_ring_volume"
-        private const val KEY_ACTIVE_ZONE_IDS = "active_silencing_zone_ids"
+        private const val KEY_HOLDS = "zone_holds" // "zoneId:mode" entries
+        private const val KEY_LEGACY_ACTIVE_ZONE_IDS = "active_silencing_zone_ids"
+
+        /** All instances share one lock: receivers and the service each build their own manager. */
+        private val lock = Any()
     }
 
+    fun hasNotificationPolicyAccess(): Boolean = notificationManager.isNotificationPolicyAccessGranted
+
+    fun getCurrentRingerMode(): Int = audioManager.ringerMode
+
+    fun isAppSilencing(): Boolean = synchronized(lock) { readHolds().isNotEmpty() }
+
+    /** Zone ids currently holding the phone quiet. */
+    fun heldZoneIds(): Set<Long> = synchronized(lock) { readHolds().keys }
+
     /**
-     * Checks if the app has permission to adjust DND/interruption policy.
-     * Required on Android 7+ (API 24+) before changing to/from SILENT or DND mode.
+     * Registers [zoneId] as holding the phone in [targetMode] and applies the effective mode.
+     * Returns false (and leaves no hold behind) if the change was refused by the system.
      */
-    fun hasNotificationPolicyAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            notificationManager.isNotificationPolicyAccessGranted
-        } else {
-            true
+    fun captureAndApplyZone(zoneId: Long, targetMode: Int): Boolean = synchronized(lock) {
+        val holds = readHolds()
+        val firstHold = holds.isEmpty() || !prefs.getBoolean(KEY_IS_SILENCED, false)
+        if (firstHold) snapshotCurrentState()
+
+        holds[zoneId] = effectiveModeFor(targetMode)
+        writeHolds(holds)
+
+        val applied = applyMode(strictest(holds))
+        if (!applied) {
+            holds.remove(zoneId)
+            writeHolds(holds)
+            if (holds.isEmpty()) clearSnapshot()
         }
+        applied
     }
 
     /**
-     * Captures the current ringer mode.
+     * Drops [zoneId]'s hold. If no holds remain (or [forceFullRestore]) the snapshot taken on
+     * entry is restored; otherwise the strictest remaining zone's mode is re-applied.
      */
-    fun getCurrentRingerMode(): Int {
-        return audioManager.ringerMode
-    }
-
-    /**
-     * Captures current DND interruption filter (ALL, PRIORITY, NONE, ALARMS).
-     */
-    fun getCurrentInterruptionFilter(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            notificationManager.currentInterruptionFilter
-        } else {
-            NotificationManager.INTERRUPTION_FILTER_ALL
-        }
-    }
-
-    /**
-     * Checks if the phone is currently silenced by one or more SilentZone areas.
-     */
-    fun isAppSilencing(): Boolean {
-        return prefs.getBoolean(KEY_IS_SILENCED, false)
-    }
-
-    /**
-     * Returns the set of zone IDs that currently hold the phone silenced.
-     */
-    private fun getActiveZoneIds(): MutableSet<String> {
-        return prefs.getStringSet(KEY_ACTIVE_ZONE_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    }
-
-    /**
-     * Handles zone entry:
-     * 1. If this is the FIRST zone silencing the phone, safely snapshots the TRUE pre-entry state
-     *    (original ringer mode, original interruption filter, and original volume).
-     * 2. Registers this zoneId in active zones.
-     * 3. Applies the target sound profile mode.
-     */
-    @Synchronized
-    fun captureAndApplyZone(zoneId: Long, targetMode: Int): Boolean {
-        val activeIds = getActiveZoneIds()
-        val alreadySilenced = prefs.getBoolean(KEY_IS_SILENCED, false)
-
-        if (!alreadySilenced || activeIds.isEmpty()) {
-            val currentMode = audioManager.ringerMode
-            val currentFilter = getCurrentInterruptionFilter()
-            val currentVol = try {
-                audioManager.getStreamVolume(AudioManager.STREAM_RING)
-            } catch (e: Exception) {
-                -1
-            }
-
-            // Safeguard: If the phone was already in SILENT or VIBRATE, don't lock pre-entry state to SILENT!
-            // Default to RINGER_MODE_NORMAL so exit always restores an audible phone.
-            val modeToSave = if (currentMode == AudioManager.RINGER_MODE_NORMAL) {
-                AudioManager.RINGER_MODE_NORMAL
+    fun releaseZoneAndRestore(zoneId: Long, forceFullRestore: Boolean = false): Boolean =
+        synchronized(lock) {
+            val holds = readHolds()
+            holds.remove(zoneId)
+            if (holds.isEmpty() || forceFullRestore) {
+                restoreSnapshotAndClear()
             } else {
-                prefs.getInt(KEY_ORIGINAL_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL)
+                writeHolds(holds)
+                applyMode(strictest(holds))
             }
-
-            val maxVol = try { audioManager.getStreamMaxVolume(AudioManager.STREAM_RING) } catch (e: Exception) { 7 }
-            val volToSave = if (currentVol > 0) {
-                currentVol
-            } else {
-                prefs.getInt(KEY_ORIGINAL_RING_VOL, (maxVol * 0.7).toInt().coerceAtLeast(1))
-            }
-
-            prefs.edit()
-                .putBoolean(KEY_IS_SILENCED, true)
-                .putInt(KEY_ORIGINAL_RINGER_MODE, modeToSave)
-                .putInt(KEY_ORIGINAL_FILTER, currentFilter)
-                .putInt(KEY_ORIGINAL_RING_VOL, volToSave)
-                .apply()
-
-            Log.d(TAG, "Captured pre-entry state: ringerMode=$modeToSave, filter=$currentFilter, vol=$volToSave")
         }
 
-        activeIds.add(zoneId.toString())
-        prefs.edit().putStringSet(KEY_ACTIVE_ZONE_IDS, activeIds).apply()
-
-        return applyZoneSoundMode(targetMode)
+    /** Removes holds for zones that are no longer silenced (deleted, disabled, missed exit). */
+    fun pruneHolds(stillSilencedZoneIds: Set<Long>): Boolean = synchronized(lock) {
+        val holds = readHolds()
+        val stale = holds.keys - stillSilencedZoneIds
+        if (stale.isEmpty()) return@synchronized true
+        stale.forEach { holds.remove(it) }
+        Log.i(TAG, "Pruned stale sound holds: $stale")
+        if (holds.isEmpty()) restoreSnapshotAndClear()
+        else {
+            writeHolds(holds)
+            applyMode(strictest(holds))
+        }
     }
 
-    /**
-     * Handles zone exit:
-     * 1. Removes this zoneId from active silencing zones.
-     * 2. If NO active zones remain, cleanly restores the phone to its exact pre-entry state!
-     */
-    /**
-     * Handles zone exit:
-     * 1. Removes this zoneId from active silencing zones.
-     * 2. If NO active zones remain (or forceFullRestore is true), cleanly restores the phone
-     *    to audible Normal mode with proper ring volume.
-     */
-    @Synchronized
-    fun releaseZoneAndRestore(zoneId: Long, forceFullRestore: Boolean = false): Boolean {
-        val activeIds = getActiveZoneIds()
-        activeIds.remove(zoneId.toString())
+    /** Restores the pre-entry state and forgets every hold. */
+    fun resetAllSilencing(): Boolean = synchronized(lock) { restoreSnapshotAndClear() }
 
-        if (activeIds.isEmpty() || forceFullRestore) {
-            // No remaining zones keeping phone silenced: full restore to Normal!
-            val savedMode = prefs.getInt(KEY_ORIGINAL_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL)
-            val savedFilter = prefs.getInt(KEY_ORIGINAL_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
-            val savedVol = prefs.getInt(KEY_ORIGINAL_RING_VOL, -1)
+    // --- internals -------------------------------------------------------------------------
 
-            val success = performStateRestoration(savedMode, savedFilter, savedVol)
-
-            prefs.edit()
-                .putBoolean(KEY_IS_SILENCED, false)
-                .remove(KEY_ORIGINAL_RINGER_MODE)
-                .remove(KEY_ORIGINAL_FILTER)
-                .remove(KEY_ORIGINAL_RING_VOL)
-                .remove(KEY_ACTIVE_ZONE_IDS)
-                .apply()
-
-            Log.d(TAG, "Zone $zoneId exited (force=$forceFullRestore). Pre-entry state restored successfully: ringerMode=NORMAL, filter=$savedFilter")
-            return success
+    /** Silent/DND fall back to vibrate when DND access has not been granted. */
+    private fun effectiveModeFor(targetMode: Int): Int =
+        if (ZoneSoundMode.needsPolicyAccess(targetMode) && !hasNotificationPolicyAccess()) {
+            ZoneSoundMode.VIBRATE
         } else {
-            prefs.edit().putStringSet(KEY_ACTIVE_ZONE_IDS, activeIds).apply()
-            Log.d(TAG, "Zone $zoneId exited, but ${activeIds.size} other zone(s) still hold silence: $activeIds")
+            targetMode
+        }
+
+    private fun strictest(holds: Map<Long, Int>): Int =
+        holds.values.maxByOrNull { ZoneSoundMode.strictness(it) } ?: ZoneSoundMode.VIBRATE
+
+    private fun snapshotCurrentState() {
+        val ringVolume = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_RING) }
+            .getOrDefault(-1)
+        prefs.edit()
+            .putBoolean(KEY_IS_SILENCED, true)
+            .putInt(KEY_ORIGINAL_RINGER_MODE, audioManager.ringerMode)
+            .putInt(KEY_ORIGINAL_FILTER, notificationManager.currentInterruptionFilter)
+            .putInt(KEY_ORIGINAL_RING_VOL, ringVolume)
+            .apply()
+    }
+
+    private fun clearSnapshot() {
+        prefs.edit()
+            .putBoolean(KEY_IS_SILENCED, false)
+            .remove(KEY_ORIGINAL_RINGER_MODE)
+            .remove(KEY_ORIGINAL_FILTER)
+            .remove(KEY_ORIGINAL_RING_VOL)
+            .remove(KEY_HOLDS)
+            .remove(KEY_LEGACY_ACTIVE_ZONE_IDS)
+            .apply()
+    }
+
+    private fun restoreSnapshotAndClear(): Boolean {
+        if (!prefs.getBoolean(KEY_IS_SILENCED, false)) {
+            clearSnapshot()
             return true
         }
+        val ringer = prefs.getInt(KEY_ORIGINAL_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL)
+        val filter = prefs.getInt(KEY_ORIGINAL_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
+        val volume = prefs.getInt(KEY_ORIGINAL_RING_VOL, -1)
+        val restored = restoreState(ringer, filter, volume)
+        clearSnapshot()
+        return restored
     }
 
-    /**
-     * Force-clears all silence locks and restores previous sound profile.
-     */
-    @Synchronized
-    fun resetAllSilencing(): Boolean {
-        val savedMode = prefs.getInt(KEY_ORIGINAL_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL)
-        val savedFilter = prefs.getInt(KEY_ORIGINAL_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
-        val savedVol = prefs.getInt(KEY_ORIGINAL_RING_VOL, -1)
+    private fun restoreState(ringer: Int, filter: Int, ringVolume: Int): Boolean {
+        var ok = true
+        val policyAccess = hasNotificationPolicyAccess()
 
-        val success = performStateRestoration(savedMode, savedFilter, savedVol)
-
-        prefs.edit().clear().apply()
-        Log.d(TAG, "All silencing state manually reset.")
-        return success
-    }
-
-    private fun performStateRestoration(priorMode: Int, priorFilter: Int, priorVol: Int): Boolean {
-        return try {
-            // 1. Android 7+ requires restoring interruption filter to ALL before setting ringer mode back to NORMAL
-            if (hasNotificationPolicyAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                try {
-                    notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                    Log.d(TAG, "Restored interruption filter to ALL")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Could not set interruption filter to ALL: ${e.message}")
-                }
-            }
-
-            // 2. Zone exit ALWAYS restores to NORMAL audible mode so calls & alerts are heard
-            val targetMode = AudioManager.RINGER_MODE_NORMAL
+        // 1. Interruption filter first: the ringer cannot leave silent while DND is still on.
+        val validFilter = filter in NotificationManager.INTERRUPTION_FILTER_ALL..NotificationManager.INTERRUPTION_FILTER_ALARMS
+        if (policyAccess && validFilter && notificationManager.currentInterruptionFilter != filter) {
             try {
-                audioManager.ringerMode = targetMode
-                Log.d(TAG, "Restored ringer mode to NORMAL: $targetMode")
-            } catch (e: SecurityException) {
-                Log.w(TAG, "Direct ringerMode assignment blocked by DND; un-muting via stream volume: ${e.message}")
-            }
-
-            // 3. Restore ring stream volume (guarantee audible ring volume when restoring)
-            val maxVol = try { audioManager.getStreamMaxVolume(AudioManager.STREAM_RING) } catch (e: Exception) { 7 }
-            val defaultAudibleVol = (maxVol * 0.75).toInt().coerceAtLeast(1)
-            val targetVol = if (priorVol > 0) priorVol else defaultAudibleVol
-
-            try {
-                audioManager.setStreamVolume(AudioManager.STREAM_RING, targetVol, AudioManager.FLAG_ALLOW_RINGER_MODES)
-                Log.d(TAG, "Restored ring volume to: $targetVol (max=$maxVol)")
+                notificationManager.setInterruptionFilter(filter)
             } catch (e: Exception) {
-                Log.w(TAG, "Could not restore ring volume: ${e.message}")
+                Log.w(TAG, "Could not restore interruption filter $filter", e)
+                ok = false
             }
-
-            try {
-                val notifMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION)
-                val defaultNotifVol = (notifMax * 0.75).toInt().coerceAtLeast(1)
-                audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, defaultNotifVol, AudioManager.FLAG_ALLOW_RINGER_MODES)
-            } catch (ignored: Exception) {}
-
-            // 4. Double-check ringer mode after volume adjustment
-            try {
-                if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
-                    audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                }
-            } catch (ignored: Exception) {}
-
-            true
-        } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException while restoring prior sound state; falling back to VIBRATE", e)
-            try {
-                audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                true
-            } catch (ex: Exception) {
-                false
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Unexpected error restoring sound state", e)
-            false
         }
+
+        // 2. Ringer mode exactly as it was.
+        val validRinger = ringer in AudioManager.RINGER_MODE_SILENT..AudioManager.RINGER_MODE_NORMAL
+        if (validRinger && audioManager.ringerMode != ringer) {
+            try {
+                audioManager.ringerMode = ringer
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Ringer restore to $ringer refused", e)
+                ok = false
+            }
+        }
+
+        // 3. Ring volume only matters when the phone rings again.
+        if (ringer == AudioManager.RINGER_MODE_NORMAL && ringVolume > 0 &&
+            audioManager.getStreamVolume(AudioManager.STREAM_RING) != ringVolume
+        ) {
+            runCatching { audioManager.setStreamVolume(AudioManager.STREAM_RING, ringVolume, 0) }
+                .onFailure { Log.w(TAG, "Could not restore ring volume", it) }
+        }
+        Log.d(TAG, "Restored ringer=$ringer filter=$filter volume=$ringVolume ok=$ok")
+        return ok
     }
 
-    /**
-     * Applies the zone's configured target mode:
-     * - VIBRATE: sets ringer to Vibrate only
-     * - SILENT: mutes ringer completely (notifications still arrive visually)
-     * - DO_NOT_DISTURB: system Priority DND (suppresses calls, alerts, except priority)
-     * - DND_TOTAL_SILENCE: system Total Silence DND (suppresses absolutely all sounds & vibrations)
-     * - DND_ALARMS_ONLY: system Alarms Only DND (suppresses all except alarms)
-     */
-    fun applyZoneSoundMode(targetMode: Int): Boolean {
+    /** Applies [mode]; DND filters are only touched when we have access. */
+    private fun applyMode(mode: Int): Boolean {
+        val snapshotFilter = prefs.getInt(KEY_ORIGINAL_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
+        val policyAccess = hasNotificationPolicyAccess()
         return try {
-            when (targetMode) {
-                ZoneSoundMode.DO_NOT_DISTURB, 4, 5 -> {
-                    if (hasNotificationPolicyAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
-                        audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                        Log.d(TAG, "Sound mode set to DO_NOT_DISTURB (DND)")
-                        true
-                    } else {
-                        Log.w(TAG, "Notification policy access not granted for DND; falling back to SILENT")
-                        audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                        true
+            when (mode) {
+                ZoneSoundMode.DO_NOT_DISTURB,
+                ZoneSoundMode.LEGACY_DND_TOTAL_SILENCE,
+                ZoneSoundMode.LEGACY_DND_ALARMS_ONLY -> {
+                    if (!policyAccess) return audioVibrate()
+                    val filter = when (mode) {
+                        ZoneSoundMode.LEGACY_DND_TOTAL_SILENCE -> NotificationManager.INTERRUPTION_FILTER_NONE
+                        ZoneSoundMode.LEGACY_DND_ALARMS_ONLY -> NotificationManager.INTERRUPTION_FILTER_ALARMS
+                        else -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
                     }
-                }
-                ZoneSoundMode.SILENT -> {
-                    if (hasNotificationPolicyAccess()) {
-                        audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                        Log.d(TAG, "Ringer mode set to SILENT")
-                        true
-                    } else {
-                        Log.w(TAG, "Notification policy access not granted for SILENT; falling back to VIBRATE mode")
-                        audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                        Log.d(TAG, "Fallback: Ringer mode set to VIBRATE")
-                        true
-                    }
-                }
-                else -> {
-                    // ZoneSoundMode.VIBRATE
-                    audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                    Log.d(TAG, "Ringer mode set to VIBRATE")
+                    // Priority DND keeps the user's starred-contact exceptions working, so the
+                    // ringer itself is left alone.
+                    notificationManager.setInterruptionFilter(filter)
                     true
                 }
+                ZoneSoundMode.SILENT -> {
+                    if (!policyAccess) return audioVibrate()
+                    leaveOurDnd(snapshotFilter)
+                    audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    true
+                }
+                else -> {
+                    if (policyAccess) leaveOurDnd(snapshotFilter)
+                    audioVibrate()
+                }
             }
         } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException while setting sound mode to $targetMode", e)
+            Log.e(TAG, "System refused sound mode $mode", e)
             false
         } catch (e: Exception) {
-            Log.e(TAG, "Unexpected error setting sound mode to $targetMode", e)
+            Log.e(TAG, "Failed to apply sound mode $mode", e)
             false
         }
     }
 
-    /**
-     * Legacy helper defaults to VIBRATE or SILENT based on boolean flag.
-     */
-    fun muteRinger(useVibrate: Boolean = true): Boolean {
-        val targetMode = if (useVibrate) ZoneSoundMode.VIBRATE else ZoneSoundMode.SILENT
-        return applyZoneSoundMode(targetMode)
+    /** When downgrading from a DND zone to a ringer-only zone, put the user's own filter back. */
+    private fun leaveOurDnd(snapshotFilter: Int) {
+        if (notificationManager.currentInterruptionFilter != snapshotFilter &&
+            snapshotFilter in NotificationManager.INTERRUPTION_FILTER_ALL..NotificationManager.INTERRUPTION_FILTER_ALARMS
+        ) {
+            notificationManager.setInterruptionFilter(snapshotFilter)
+        }
     }
 
-    /**
-     * Restores device to previous ringer mode and turns off DND filter upon exiting zone.
-     */
-    fun restoreRingerMode(priorMode: Int, wasDnd: Boolean = true): Boolean {
-        return try {
-            if (wasDnd && hasNotificationPolicyAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-                Log.d(TAG, "DND Interruption filter restored to ALL")
-            }
-            audioManager.ringerMode = priorMode
-            Log.d(TAG, "Ringer mode restored to: $priorMode")
-            true
-        } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException while restoring ringer mode to $priorMode", e)
-            false
-        } catch (e: Exception) {
-            Log.e(TAG, "Unexpected error restoring ringer mode to $priorMode", e)
-            false
+    private fun audioVibrate(): Boolean {
+        audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+        return true
+    }
+
+    private fun readHolds(): MutableMap<Long, Int> {
+        val holds = mutableMapOf<Long, Int>()
+        prefs.getStringSet(KEY_HOLDS, emptySet())?.forEach { entry ->
+            val (id, mode) = entry.split(':').let { it.getOrNull(0) to it.getOrNull(1) }
+            val zoneId = id?.toLongOrNull() ?: return@forEach
+            holds[zoneId] = mode?.toIntOrNull() ?: ZoneSoundMode.VIBRATE
         }
+        // Migrate holds written by builds that only stored ids.
+        prefs.getStringSet(KEY_LEGACY_ACTIVE_ZONE_IDS, emptySet())?.forEach { id ->
+            id.toLongOrNull()?.let { holds.putIfAbsent(it, ZoneSoundMode.VIBRATE) }
+        }
+        return holds
+    }
+
+    private fun writeHolds(holds: Map<Long, Int>) {
+        prefs.edit()
+            .putStringSet(KEY_HOLDS, holds.map { (id, mode) -> "$id:$mode" }.toSet())
+            .remove(KEY_LEGACY_ACTIVE_ZONE_IDS)
+            .apply()
     }
 }

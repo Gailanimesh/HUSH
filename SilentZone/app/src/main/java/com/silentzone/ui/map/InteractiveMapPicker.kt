@@ -115,43 +115,19 @@ import com.silentzone.data.places.PlaceDiscoveryService
 import com.silentzone.ui.permission.PermissionHandler
 import kotlinx.coroutines.launch
 import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.CopyrightOverlay
+import org.osmdroid.views.overlay.TilesOverlay
+import com.silentzone.ui.theme.Hush
 import org.osmdroid.views.overlay.gestures.RotationGestureOverlay
 import org.osmdroid.views.overlay.infowindow.InfoWindow
 import java.util.Locale
 
-
-/**
- * High-DPI Retina Google Maps Tile Source (scale=2, 512x512)
- * Authentic Google Maps vector styling, crisp typography, real building footprints,
- * and English POI labels. Zero-key open loading without API limits or watermarks.
- */
-private val GoogleMapsTileSource = object : OnlineTileSourceBase(
-    "Google-Maps-HD",
-    0, 21, 512, ".png",
-    arrayOf(
-        "https://mt0.google.com/vt/lyrs=m&scale=2&hl=en&x=%d&y=%d&z=%d",
-        "https://mt1.google.com/vt/lyrs=m&scale=2&hl=en&x=%d&y=%d&z=%d",
-        "https://mt2.google.com/vt/lyrs=m&scale=2&hl=en&x=%d&y=%d&z=%d",
-        "https://mt3.google.com/vt/lyrs=m&scale=2&hl=en&x=%d&y=%d&z=%d"
-    )
-) {
-    override fun getTileURLString(pMapTileIndex: Long): String {
-        return String.format(
-            baseUrl,
-            MapTileIndex.getX(pMapTileIndex),
-            MapTileIndex.getY(pMapTileIndex),
-            MapTileIndex.getZoom(pMapTileIndex)
-        )
-    }
-}
 
 /**
  * Creates an authentic Google Maps red teardrop destination pin with sharp anchor tip,
@@ -182,7 +158,7 @@ private fun createDestinationPinDrawable(context: Context): Drawable {
 
     // 2. Google Maps Red Pin Teardrop Body with Smooth Tangents
     val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#EA4335") // Iconic Google Red
+        color = AndroidColor.parseColor("#7B61E8") // Hush lilac
         style = Paint.Style.FILL
     }
 
@@ -209,7 +185,7 @@ private fun createDestinationPinDrawable(context: Context): Drawable {
 
     // 3. Darker Accent Border Stroke
     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#9F1239")
+        color = AndroidColor.parseColor("#4A33B0")
         style = Paint.Style.STROKE
         strokeWidth = 1.4f * density
     }
@@ -315,14 +291,22 @@ fun InteractiveMapPickerDialog(
     var mapOrientationDeg by remember { mutableFloatStateOf(0f) }
 
     val coroutineScope = rememberCoroutineScope()
+    var lookupJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var hasAutoCentered by remember { mutableStateOf(hasValidInitial) }
     val discoveryService = remember { PlaceDiscoveryService() }
 
     fun resolveBuildingNameAt(lat: Double, lng: Double, snapToBuilding: Boolean = false) {
-        coroutineScope.launch {
+        lookupJob?.cancel()
+        lookupJob = coroutineScope.launch {
             isResolvingPoi = true
 
             // 1. Check surrounding candidates for genuine registered venues/shops
             val candidates = discoveryService.lookupNearbyPoiCandidates(lat, lng, radiusMeters = 80, context = context)
+            // A newer tap or drag moved the pin while this lookup ran: drop the stale answer.
+            if (currentLat != lat || currentLng != lng) {
+                isResolvingPoi = false
+                return@launch
+            }
             nearbyPoiCandidates = candidates
 
             if (candidates.isNotEmpty()) {
@@ -342,6 +326,10 @@ fun InteractiveMapPickerDialog(
             } else {
                 // 2. Fallback to exact reverse lookup
                 val exact = discoveryService.resolveExactTappedBuilding(lat, lng, context)
+                if (currentLat != lat || currentLng != lng) {
+                    isResolvingPoi = false
+                    return@launch
+                }
                 if (exact != null && exact.name.isNotBlank() && !exact.name.equals("Location", ignoreCase = true)) {
                     locationName = exact.name
                     selectedPoiCategory = exact.category
@@ -378,7 +366,8 @@ fun InteractiveMapPickerDialog(
 
     fun performSearch() {
         if (searchQuery.isNotBlank()) {
-            coroutineScope.launch {
+            lookupJob?.cancel()
+            lookupJob = coroutineScope.launch {
                 isSearching = true
                 val results = discoveryService.searchPlaceByName(searchQuery, context)
                 searchResults = results
@@ -417,7 +406,8 @@ fun InteractiveMapPickerDialog(
                 mapViewRef?.onResume()
                 val enabledNow = PermissionHandler.isLocationEnabled(context)
                 isLocationTurnedOn = enabledNow
-                if (enabledNow && !hasValidInitial) {
+                if (enabledNow && !hasAutoCentered) {
+                    hasAutoCentered = true
                     centerOnGps()
                 }
             } else if (event == Lifecycle.Event.ON_PAUSE) {
@@ -437,7 +427,8 @@ fun InteractiveMapPickerDialog(
         isLocationTurnedOn = enabled
         if (!enabled) {
             showGpsDisabledDialog = true
-        } else if (!hasValidInitial) {
+        } else if (!hasAutoCentered) {
+            hasAutoCentered = true
             centerOnGps()
         }
     }
@@ -519,16 +510,21 @@ fun InteractiveMapPickerDialog(
                         .padding(padding)
                 ) {
                     // 1. High-DPI Zero-Key MapView (Works reliably everywhere without API keys or billing)
+                    val darkMap = Hush.colors.isDark
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             MapView(ctx).apply {
                                 val mapView = this
-                                try {
-                                    setTileSource(GoogleMapsTileSource)
-                                } catch (e: Exception) {
-                                    setTileSource(TileSourceFactory.MAPNIK)
+                                // OpenStreetMap standard tiles. The app's User-Agent is set in
+                                // SilentZoneApp as the OSM tile policy requires; attribution below.
+                                setTileSource(TileSourceFactory.MAPNIK)
+                                if (darkMap) {
+                                    overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERT_COLORS)
                                 }
+                                overlays.add(CopyrightOverlay(ctx).apply {
+                                    setTextColor(if (darkMap) AndroidColor.LTGRAY else AndroidColor.DKGRAY)
+                                })
 
                                 setMultiTouchControls(true)
                                 isTilesScaledToDpi = true
@@ -571,8 +567,8 @@ fun InteractiveMapPickerDialog(
                                 // Translucent detection radius circle
                                 val circle = Polygon(this).apply {
                                     points = Polygon.pointsAsCircle(initialPt, currentRadius.toDouble())
-                                    fillPaint.color = AndroidColor.argb(45, 234, 67, 53)
-                                    outlinePaint.color = AndroidColor.argb(220, 234, 67, 53)
+                                    fillPaint.color = AndroidColor.argb(45, 123, 97, 232)
+                                    outlinePaint.color = AndroidColor.argb(230, 123, 97, 232)
                                     outlinePaint.strokeWidth = 3.5f
                                     infoWindow = null
                                     setOnClickListener { _, _, _ -> false }
