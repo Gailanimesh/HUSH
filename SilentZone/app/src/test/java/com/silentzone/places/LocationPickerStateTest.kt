@@ -207,6 +207,33 @@ class LocationPickerStateTest {
     }
 
     @Test
+    fun poiTapKeepsTypeOnlyWhenLookupMatchesTheTappedPlace() = runTest {
+        val poi = GeoPoint(12.9716, 77.5946)
+
+        val other = fake()
+        other.placeAtResult = { place("Senzone Hospital", it, "Airport", "Ashok Nagar, Bengaluru") }
+        val mismatched = newState(other)
+        mismatched.onPoiTap("JW Marriott Hotel Bengaluru", poi)
+        advanceUntilIdle()
+        assertEquals("JW Marriott Hotel Bengaluru", mismatched.chosenName)
+        assertEquals("Ashok Nagar, Bengaluru", mismatched.typeAndArea)
+
+        val same = fake()
+        same.placeAtResult = { place("jw marriott hotel  bengaluru", it, "Hotel", "Ashok Nagar, Bengaluru") }
+        val matched = newState(same)
+        matched.onPoiTap("JW Marriott Hotel Bengaluru", poi)
+        advanceUntilIdle()
+        assertEquals("Hotel in Ashok Nagar, Bengaluru", matched.typeAndArea)
+    }
+
+    @Test
+    fun poiNamesAreEntityDecoded() = runTest {
+        val state = newState(fake())
+        state.onPoiTap("A &amp; B", pointA)
+        assertEquals("A & B", state.chosenName)
+    }
+
+    @Test
     fun poiTapAppliesNameImmediately() = runTest {
         val provider = fake()
         val poi = GeoPoint(13.0098, 77.5511)
@@ -228,7 +255,7 @@ class LocationPickerStateTest {
 
         advanceUntilIdle()
         assertEquals("ISKCON", state.chosenName)
-        assertEquals("Hindu temple in Rajajinagar", state.typeAndArea)
+        assertEquals("Rajajinagar", state.typeAndArea) // lookup named a different place: area only
 
         // The camera settling on the tapped point is not a new pin position.
         state.onCameraIdle(poi)

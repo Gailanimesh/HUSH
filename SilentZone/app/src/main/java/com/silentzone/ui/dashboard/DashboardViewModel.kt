@@ -378,14 +378,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val radius = _searchRadius.value
         val categories = _selectedCategories.value
         scanJob = viewModelScope.launch {
-            _scanState.value = ScanState.Searching
+            _scanState.value = NearbyScan.startState(categories.size)
             _places.value = emptyList()
             try {
-                val fix = (locationHelper.getFreshHighAccuracyLocation(timeoutMs = 6_000L) ?: userLocation.value)
-                    ?.takeIf {
-                        val age = SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000L
-                        ProximityPolicy.usableForNearby(if (it.hasAccuracy()) it.accuracy else null, age)
-                    }
+                val fix = NearbyScan.choose(
+                    locationHelper.getFreshHighAccuracyLocation(timeoutMs = 6_000L)?.asCandidate(),
+                    userLocation.value?.asCandidate()
+                )
                 if (fix == null) {
                     _scanState.value = ScanState.Failed(ScanState.Failed.Reason.NO_LOCATION)
                     return@launch
@@ -410,6 +409,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
     }
+
+    private fun Location.asCandidate() = NearbyScan.Candidate(
+        this,
+        if (hasAccuracy()) accuracy else null,
+        SystemClock.elapsedRealtime() - elapsedRealtimeNanos / 1_000_000L
+    )
 
     companion object {
         private const val KEY_THEME = "theme_mode"
