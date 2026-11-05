@@ -300,3 +300,73 @@ Test fixtures go in `app/src/test/resources/places/` and are loaded with `javaCl
 - [ ] **Step 4: Emulator check without the key** (remove it from `local.properties`, rebuild): map loads from OpenFreeMap, suggestions and Nearby work, no satellite button.
 
 - [ ] **Step 5: Commit** — `git commit -m "Switch editors to the new picker and remove osmdroid"`
+
+---
+
+## Addendum (2026-11-05): hardening from device verification
+
+Added after emulator checks with and without an Ola key. Spec overrides are recorded as rulings in the SDD ledger: OSM nearby uses one combined Overpass query (public servers take 35–40 s per query), and `suggest` merges Ola with Photon when Ola is primary (Ola's autocomplete missed St. Mary's Basilica 1.8 km away).
+
+### Task 9: Place data quality
+
+**Files:**
+- Modify: `data/places/OsmPlacesProvider.kt`, `data/places/OlaPlacesProvider.kt`, `data/places/PlacesRepository.kt`
+- Create: `data/places/PlaceText.kt` (name cleanup + similarity helpers)
+- Test: `OsmPlacesProviderTest.kt`, `OlaPlacesProviderTest.kt`, `PlacesRepositoryTest.kt`, new `PlaceTextTest.kt`
+
+**Interfaces:**
+- Consumes: existing providers and repository; `PlaceCategories.osmSelectors`.
+- Produces: `object PlaceText { fun decodeEntities(s: String): String; fun cleanArea(area: String?): String?; fun sameVenue(a: Place, b: Place): Boolean }`; `PlacesProvider` interface unchanged.
+
+- [ ] **Step 1: Write failing tests.**
+  - `PlaceTextTest.decodesHtmlEntities`: `"Maison DU Brownie &amp; Cheese Cake"` → `"Maison DU Brownie & Cheese Cake"`; `&#39;`, `&quot;`, `&lt;`, `&gt;`, `&apos;`, numeric `&#x27;` decoded; plain text unchanged.
+  - `PlaceTextTest.cleanAreaRemovesRepeatedPlaceNames`: `"Shivajinagar, Shivaji Nagar, Bengaluru"` → `"Shivajinagar, Bengaluru"` (parts equal after lowercasing and removing spaces count as one; keep the first); `"Ashok Nagar, Bengaluru"` unchanged; null → null.
+  - `PlaceTextTest.sameVenueMatchesNameVariantsAtTheSameSpot`: `"Maison DU Brownie & Cheese Cake Pvt Ltd"` and `"Maison DU Brownie And Cheese Cake"` 10 m apart → true; same names 60 m apart → false; `"Chaayos"` vs `"Neon Market"` 5 m apart → false. Rule: distance < 25 m AND token-set Jaccard ≥ 0.6 after lowercasing, `&`→`and`, removing punctuation and the tokens {pvt, ltd, private, limited, the}.
+  - `OlaPlacesProviderTest.placeholderPointsAreDroppedWithinThirtyMetres`: a prediction at `12.97152,77.59448` (≈3 m from `12.9715,77.5945`) is dropped; one 100 m away is kept.
+  - `OlaPlacesProviderTest.namesAreEntityDecoded`: a prediction named `"A &amp; B"` yields `name == "A & B"`; also for suggestions and `placeAt`.
+  - `OsmPlacesProviderTest.allCategoriesShareOneOverpassQuery`: calling `nearby` for WORSHIP then THEATER with the same centre and radius (within 2 minutes) makes ONE `postForm` whose query contains both categories' selectors; both calls return only their own category's places.
+  - `OsmPlacesProviderTest.concurrentCategoriesWaitForTheSameQuery`: 3 concurrent `nearby` calls for different categories → exactly one request.
+  - `OsmPlacesProviderTest.mirrorOrderAndTimeout`: mirrors default to `https://overpass-api.de/api/interpreter` then `https://maps.mail.ru/osm/tools/overpass/api/interpreter`; the query uses `[timeout:55]`.
+  - `PlacesRepositoryTest.suggestMergesOlaAndPhotonWhenOlaIsPrimary`: primary id `"ola"` returns A (2.9 km) and B (9.8 km); fallback returns C (1.8 km) and a same-venue copy of A → result is C, A, B (sorted by distance from `near` when coordinates exist; coordinate-less items after, in provider order), cap 8; a failure of either side still returns the other side's results; both failing throws the primary's exception.
+  - `PlacesRepositoryTest.nearbyDedupesSameVenueVariants`: two places from different categories passing `sameVenue` → only the nearer remains.
+
+- [ ] **Step 2: Run** — expected FAIL.
+
+- [ ] **Step 3: Implement.**
+  - `OsmPlacesProvider.nearby`: build one Overpass query covering ALL Hush categories for `(center rounded to 4 dp, radius)`; cache the parsed elements for 2 minutes keyed on that pair; concurrent callers share the in-flight request (`Mutex` + `Deferred` map); each call filters the shared list to its category. Read timeout 60 s (`UrlConnectionHttpClient(10_000, 60_000, USER_AGENT)` in `PlacesRepository.create`); mirrors per the test; `[timeout:55]`. Failures are not cached.
+  - `OlaPlacesProvider`: decode entities on every name and secondary text; placeholder filter uses distance < 30 m.
+  - Both providers: `area` passed through `PlaceText.cleanArea`.
+  - `PlacesRepository.suggest`: when `usingOla` and a fallback exists, query both concurrently and merge as specified; otherwise unchanged.
+  - `PlacesRepository` merge: duplicates also when `PlaceText.sameVenue` (keep the nearer).
+
+- [ ] **Step 4: Run** — expected PASS; full suite green.
+
+- [ ] **Step 5: Commit** — `git commit -m "Clean place names, share one Overpass query, merge suggestions"`
+
+---
+
+### Task 10: Picker and Nearby polish
+
+**Files:**
+- Modify: `ui/map/LocationPicker.kt`, `ui/map/LocationPickerState.kt`, `ui/dashboard/DashboardViewModel.kt`
+- Test: `LocationPickerStateTest.kt`, new `NearbyScanTest.kt` (or extend an existing ViewModel-level test if one exists)
+
+**Interfaces:**
+- Consumes: `PlaceText.decodeEntities`, `DeletedPlacesStore.normalize`, `ProximityPolicy.usableForNearby`.
+- Produces: no new public API.
+
+- [ ] **Step 1: Write failing tests.**
+  - `LocationPickerStateTest.poiTapKeepsTypeOnlyWhenLookupMatchesTheTappedPlace`: after `onPoiTap("JW Marriott Hotel Bengaluru", p)`, a `placeAt` result named `"Senzone Hospital"` with typeLabel `"Airport"` leaves `typeAndArea` as the area only (`"Ashok Nagar, Bengaluru"`); a result named `"JW Marriott Hotel Bengaluru"` (normalised equal) gives `"Hotel in Ashok Nagar, Bengaluru"`-style text with its typeLabel.
+  - `LocationPickerStateTest.poiNamesAreEntityDecoded`: `onPoiTap("A &amp; B", p)` → `chosenName == "A & B"`.
+  - Nearby scan state (ViewModel or extracted pure function): when a scan starts, state is `Partial(0, total)` immediately (progress line visible before the first result); location choice: if the fresh fix fails `usableForNearby` but the cached `userLocation` passes, the cached one is used.
+
+- [ ] **Step 2: Run** — expected FAIL.
+
+- [ ] **Step 3: Implement.**
+  - `LocationPicker`: apply `WindowInsets.safeDrawing` (navigation bars at the bottom, status bars at the top) so "Use this place" sits above the navigation bar and the search bar below the status bar; the status-bar area uses the screen's background colour, not the dialog scrim.
+  - `LocationPickerState`: type line rule per the test; decode entities in tapped names.
+  - `DashboardViewModel`: `Partial(0, total)` at scan start; cached-fix fallback.
+
+- [ ] **Step 4: Run** — expected PASS; full `testDebugUnitTest assembleDebug` green.
+
+- [ ] **Step 5: Commit** — `git commit -m "Keep the picker clear of system bars; trust tapped names"`
