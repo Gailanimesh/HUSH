@@ -46,14 +46,19 @@ notification, and an arrival alarm going off.
 The data safety form: location is collected, stays on the device, is not shared. Nearby
 search sends an approximate position to OpenStreetMap services (Overpass, Photon).
 
-## 3. Map tiles
+## 3. Map and place search
 
-The map picker uses OpenStreetMap's standard tiles and identifies itself with
-`Hush/<version> (+https://github.com/Gailanimesh/personal-projects)` as the
-[OSM tile policy](https://operations.osmfoundation.org/policies/tiles/) requires.
-That policy suits light use. If Hush grows past a few thousand daily users, switch
-`TileSourceFactory.MAPNIK` in `InteractiveMapPicker.kt` to a keyed provider
-(MapTiler, Stadia, Thunderforest) and keep the attribution overlay.
+The map uses MapLibre with OpenFreeMap vector styles. The attribution "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors" is shown on the map and must stay visible.
+
+Place search uses OpenStreetMap's Overpass and Photon services. Requests identify the app with its own User-Agent (`Hush/<version> (+https://github.com/Gailanimesh/personal-projects)`).
+
+### Ola Maps key (optional)
+
+1. Sign up at maps.olakrutrim.com and create an API key.
+2. Put `OLA_MAPS_API_KEY=<key>` in `SilentZone/local.properties` (git-ignored).
+3. Rebuild.
+
+Ola's free allowance is 100,000 calls per API per month (at the time of writing). The app works without the key and uses the free services above.
 
 ## 4. Before each upload
 

@@ -1,6 +1,6 @@
 # Hush release shrinking rules.
 #
-# Room, Play Services, osmdroid, coroutines and Compose ship their own consumer rules, so nothing
+# Room, Play Services, MapLibre, coroutines and Compose ship their own consumer rules, so nothing
 # here keeps whole libraries (that only bloats the APK and hides real warnings).
 
 # Room entities are read reflectively only through generated code, but keeping the model

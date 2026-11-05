@@ -108,9 +108,6 @@ dependencies {
     // Vector map (MapLibre)
     implementation("org.maplibre.gl:android-sdk:11.8.0")
 
-    // Map picker (OpenStreetMap), removed once the MapLibre picker replaces it
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
-
     // Testing
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

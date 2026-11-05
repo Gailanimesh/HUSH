@@ -1,10 +1,8 @@
 package com.silentzone
 
 import android.app.Application
-import android.content.Context
 import com.silentzone.alarm.TravelAlarmNotifier
 import com.silentzone.data.db.SilentZoneDatabase
-import com.silentzone.data.places.PlaceDiscoveryService
 import com.silentzone.data.places.PlacesRepository
 import com.silentzone.data.places.SmartCategoryManager
 import com.silentzone.data.repository.CategoryRuleRepository
@@ -21,7 +19,6 @@ class SilentZoneApp : Application() {
     val soundProfileManager by lazy { SoundProfileManager(this) }
     val geofenceManager by lazy { GeofenceManager(this) }
     val locationHelper by lazy { LocationHelper(this) }
-    val placeDiscoveryService by lazy { PlaceDiscoveryService() }
     val placesRepository by lazy { PlacesRepository.create(this) }
 
     val silenceZoneRepository by lazy {
@@ -50,14 +47,6 @@ class SilentZoneApp : Application() {
 
         // Channels must exist before any service posts to them.
         TravelAlarmNotifier(this)
-
-        // osmdroid: identify the app to tile servers (OSM tile policy) and keep a modest cache.
-        org.osmdroid.config.Configuration.getInstance().apply {
-            load(this@SilentZoneApp, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
-            userAgentValue = "$packageName/${BuildConfig.VERSION_NAME} (Android; +${BuildConfig.CONTACT_URL})"
-            tileFileSystemCacheMaxBytes = 60L * 1024 * 1024
-            tileFileSystemCacheTrimBytes = 45L * 1024 * 1024
-        }
 
         // Application.onCreate also runs for background broadcasts (geofences, boot). Keep it
         // cheap: geofence registration and tracking are driven by TrackingCoordinator and the
