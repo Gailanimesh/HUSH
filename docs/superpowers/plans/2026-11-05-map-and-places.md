@@ -428,3 +428,46 @@ Ruling R23 in the ledger overrides spec section 4.4 for the free path: Photon fi
 - [ ] **Step 4: Run** — expected PASS; full `testDebugUnitTest assembleDebug` green.
 
 - [ ] **Step 5: Commit** — `git commit -m "Search nearby places through Photon first on the free path"`
+
+---
+
+### Task 12: Progressive suggestions (Ola first, Photon merged in)
+
+Measured 2026-11-05 for "st mary" near Indiranagar:
+- Ola autocomplete answers in 0.24–0.71 s.
+- Photon `/api` takes 2.8–4.6 s with any parameter set (no lat/lon, lat/lon, `lang`, `bbox`, `zoom` + `location_bias_scale`).
+- Because Task 9's merged `suggest` waits for both, suggestions took 5–13 s to appear on the emulator.
+
+Ruling R26 in the ledger: show Ola's answer as soon as it arrives, then the merged list when Photon answers.
+
+**Files:**
+- Modify: `data/places/PlacesRepository.kt`, `ui/map/LocationPickerState.kt`
+- Test: `PlacesRepositoryTest.kt`, `LocationPickerStateTest.kt`
+
+**Interfaces:**
+- Produces `PlacesRepository.suggestions(query: String, near: GeoPoint?): Flow<List<Suggestion>>`.
+  - Under Ola with a fallback, it emits up to twice: first whichever side answers first (merged on its own, which sorts and caps it), then the merged list of both sides once the second side answers successfully. When the second side fails, nothing more is emitted. When both fail, it throws the primary's failure and emits nothing.
+  - Without Ola, it emits once (`withFallback`).
+  - `CancellationException` is always rethrown.
+- `suggest(query, near)` stays, returning the last emission. Existing tests keep passing.
+
+- [ ] **Step 1: Write failing tests.**
+  - `PlacesRepositoryTest.suggestionsShowOlaFirstThenMergeInPhoton` (virtual time): Ola answers [A at 2 km] after 300 ms and Photon answers [B at 1 km] after 3000 ms. Emissions: [A] at t=300, then [B, A] at t=3000.
+  - `suggestionsEmitOnceWhenOneSideFails`:
+    - Photon fails → one emission of Ola's results.
+    - Ola fails with QUOTA → one emission of Photon's results, when Photon answers.
+  - `suggestionsThrowThePrimaryFailureWhenBothFail`: nothing is emitted.
+  - `suggestionsWithoutOlaEmitOnce`.
+  - `LocationPickerStateTest.suggestionsUpdateWhenTheSlowerSideArrives`: the list shows Ola's results first, then the merged list.
+  - `LocationPickerStateTest.olderQueryNeverOverwritesNewer`: a slow Photon emission for "st m" that arrives after "st mary" has started is dropped.
+
+- [ ] **Step 2: Run** — expected FAIL.
+
+- [ ] **Step 3: Implement.**
+  - The repository's `suggestions` is a `channelFlow` with two `async` / `attempt` calls. Emit on the first success, then emit the merge when the second succeeds.
+  - `LocationPickerState.onQueryChange` collects `repo.suggestions(q, camera)` inside the debounced job. It sets `suggestions` on each emission whose generation is current. A failure with nothing emitted leaves the list empty, as it does now.
+  - The 300 ms debounce and cancel-on-newer-keystroke are unchanged.
+
+- [ ] **Step 4: Run** — expected PASS; full `testDebugUnitTest assembleDebug` green.
+
+- [ ] **Step 5: Commit** — `git commit -m "Show Ola suggestions at once and add Photon's when they arrive"`
