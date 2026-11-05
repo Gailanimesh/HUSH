@@ -81,9 +81,6 @@ class LocationPickerState(
     // point, lookups only add type and area. Looked-up names are replaced by the next lookup.
     private var nameIsExplicit: Boolean = namePoint != null
 
-    // True while the name is a label the user tapped on the map (see lookUp).
-    private var nameIsTapped: Boolean = false
-
     private var suggestJob: Job? = null
     private var reverseJob: Job? = null
     private var fitJob: Job? = null
@@ -132,7 +129,6 @@ class LocationPickerState(
                     chosenName = name
                     namePoint = here
                     nameIsExplicit = true
-                    nameIsTapped = false
                     typeAndArea = describe(place)
                 } else {
                     choose(point, name, describe(place))
@@ -161,7 +157,6 @@ class LocationPickerState(
     fun onPoiTap(name: String, point: GeoPoint) {
         clearSearch()
         choose(point, PlaceText.decodeEntities(name).trim(), null)
-        nameIsTapped = true
         lookUp(point, debounceMs = 0)
     }
 
@@ -195,7 +190,6 @@ class LocationPickerState(
         namePoint = point
         nameIsExplicit = true
         typeAndArea = detail
-        nameIsTapped = false
         fitJob?.cancel()
         fitRequest++
     }
@@ -208,7 +202,6 @@ class LocationPickerState(
             chosenName = ""
             namePoint = null
             nameIsExplicit = false
-            nameIsTapped = false
         }
     }
 
@@ -238,13 +231,9 @@ class LocationPickerState(
                     chosenName = place.name.trim()
                     namePoint = point
                 }
-                // A tapped name came from the map label; the nearest feature may be another place,
-                // so its type is only trusted when it names the same place.
-                typeAndArea = if (nameIsTapped && !sameName(place.name, chosenName)) {
-                    describe(null, place.area)
-                } else {
-                    describe(place)
-                }
+                // The nearest feature may be another place than the one named (a tapped label, a saved
+                // name), so its type is only shown when it names the same place.
+                typeAndArea = if (sameName(place.name, chosenName)) describe(place) else describe(null, place.area)
                 lookup = PinLookup.Idle
             } else {
                 if (!nameIsExplicit) {

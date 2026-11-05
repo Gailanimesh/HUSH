@@ -35,6 +35,15 @@ class NearbyScanTest {
     }
 
     @Test
+    fun cachedFixIsUsedWhenFreshFixHasNoAccuracy() {
+        val picked = NearbyScan.choose(
+            NearbyScan.Candidate(fresh, null, 1_000L),
+            NearbyScan.Candidate(cached, 80f, 60_000L)
+        )
+        assertSame(cached, picked)
+    }
+
+    @Test
     fun cachedFixIsUsedWhenThereIsNoFreshFix() {
         assertSame(cached, NearbyScan.choose(null, NearbyScan.Candidate(cached, 80f, 60_000L)))
     }

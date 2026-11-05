@@ -227,6 +227,39 @@ class LocationPickerStateTest {
     }
 
     @Test
+    fun savedNameShowsTypeOnlyWhenLookupNamesTheSamePlace() = runTest {
+        val provider = fake()
+        provider.placeAtResult = { place("Senzone Hospital", it, "Hospital", "Ashok Nagar") }
+        val state = newState(provider, initial = pointA, initialName = "Mount Carmel")
+        advanceUntilIdle()
+        assertEquals("Mount Carmel", state.chosenName)
+        assertEquals("Ashok Nagar", state.typeAndArea)
+    }
+
+    @Test
+    fun poiTapThenSmallPanStillRequiresNameMatchForType() = runTest {
+        val provider = fake()
+        provider.placeAtResult = { place("Senzone Hospital", it, "Hospital", "Ashok Nagar") }
+        val state = newState(provider)
+        state.onPoiTap("JW Marriott Hotel Bengaluru", pointA)
+        advanceUntilIdle()
+        val nearby = GeoPoint(pointA.latitude + 0.0001, pointA.longitude) // about 11 m
+        state.onCameraIdle(nearby)
+        advanceUntilIdle()
+        assertEquals("JW Marriott Hotel Bengaluru", state.chosenName)
+        assertEquals("Ashok Nagar", state.typeAndArea)
+    }
+
+    @Test
+    fun tappedNameWithNoLookupResultKeepsNameAndHasNoTypeLine() = runTest {
+        val state = newState(fake())
+        state.onPoiTap("JW Marriott Hotel Bengaluru", pointA)
+        advanceUntilIdle()
+        assertEquals("JW Marriott Hotel Bengaluru", state.chosenName)
+        assertNull(state.typeAndArea)
+    }
+
+    @Test
     fun poiNamesAreEntityDecoded() = runTest {
         val state = newState(fake())
         state.onPoiTap("A &amp; B", pointA)
@@ -385,9 +418,9 @@ class LocationPickerStateTest {
         }
         val state = newState(provider, initial = pointA, initialName = "Office")
         advanceUntilIdle()
-        // The saved name is kept at its own point; the lookup only adds type and area.
+        // The saved name is kept at its own point; the lookup names another place, so only its area shows.
         assertEquals("Office", state.chosenName)
-        assertEquals("Park in Ambedkar Veedhi", state.typeAndArea)
+        assertEquals("Ambedkar Veedhi", state.typeAndArea)
 
         // An explicit name is dropped as soon as the pin moves away, before the lookup answers,
         // so confirming mid-lookup can't pair "Office" with the new coordinates.

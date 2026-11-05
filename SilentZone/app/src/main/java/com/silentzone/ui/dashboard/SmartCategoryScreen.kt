@@ -116,7 +116,7 @@ fun LazyListScope.nearbySection(
                 accent = Hush.colors.quiet
             )
             Spacer(Modifier.height(20.dp))
-            val scanning = scanState == ScanState.Searching || scanState is ScanState.Partial
+            val scanning = scanState is ScanState.Partial
             Button(
                 onClick = onSearch,
                 enabled = !scanning,

@@ -92,7 +92,6 @@ data class AlarmDraft(
 
 sealed interface ScanState {
     data object Idle : ScanState
-    data object Searching : ScanState
     data class Partial(val done: Int, val total: Int) : ScanState
     data class Done(val count: Int, val radiusMeters: Int) : ScanState
     data class Failed(val reason: Reason) : ScanState {
