@@ -1,0 +1,390 @@
+{
+ "predictions": [
+  {
+   "description": "Shri Dharmaraya Swamy Temple, 1041 1st Cross, Nagarathpet Main Rd, Thigalarpet, Ganigarpet, Nagarathpete, Bengaluru, Karnataka, 560002, India",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9655,
+     "lng": 77.5834
+    }
+   },
+   "place_id": "ola-platform:5000213883645",
+   "reference": "5000213883645",
+   "structured_formatting": {
+    "main_text": "Shri Dharmaraya Swamy Temple",
+    "main_text_matched_substrings": [],
+    "secondary_text": "1041 1st Cross, Nagarathpet Main Rd, Thigalarpet, Ganigarpet, Nagarathpete, Bengaluru, Karnataka, 560002, India",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "hindu_temple"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 1392,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "Shri Dharmaraya Swamy Temple"
+    },
+    {
+     "offset": 30,
+     "value": "1041 1st Cross"
+    },
+    {
+     "offset": 46,
+     "value": "Nagarathpet Main Rd"
+    },
+    {
+     "offset": 67,
+     "value": "Thigalarpet"
+    },
+    {
+     "offset": 80,
+     "value": "Ganigarpet"
+    },
+    {
+     "offset": 92,
+     "value": "Nagarathpete"
+    },
+    {
+     "offset": 106,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 117,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 128,
+     "value": "560002"
+    },
+    {
+     "offset": 136,
+     "value": "India"
+    }
+   ]
+  },
+  {
+   "description": "C.S.I Hudson Memorial Church, 51/1, Corporation Cir, Cubbonpete, Nagarathpete, Bengaluru, Karnataka, 560002, India",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9673,
+     "lng": 77.5879
+    }
+   },
+   "place_id": "ola-platform:5000063668974",
+   "reference": "5000063668974",
+   "structured_formatting": {
+    "main_text": "C.S.I Hudson Memorial Church",
+    "main_text_matched_substrings": [],
+    "secondary_text": "51/1, Corporation Cir, Cubbonpete, Nagarathpete, Bengaluru, Karnataka, 560002, India",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "church"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 870,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "C.S.I Hudson Memorial Church"
+    },
+    {
+     "offset": 30,
+     "value": "51/1"
+    },
+    {
+     "offset": 36,
+     "value": "Corporation Cir"
+    },
+    {
+     "offset": 53,
+     "value": "Cubbonpete"
+    },
+    {
+     "offset": 65,
+     "value": "Nagarathpete"
+    },
+    {
+     "offset": 79,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 90,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 101,
+     "value": "560002"
+    },
+    {
+     "offset": 109,
+     "value": "India"
+    }
+   ]
+  },
+  {
+   "description": "Sultan Shah Masjid, 41, Bowring Hospital Rd, Shivaji Nagar, Bengaluru, Karnataka, 560001, India",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9829,
+     "lng": 77.6019
+    }
+   },
+   "place_id": "ola-platform:5000049913903",
+   "reference": "5000049913903",
+   "structured_formatting": {
+    "main_text": "Sultan Shah Masjid",
+    "main_text_matched_substrings": [],
+    "secondary_text": "41, Bowring Hospital Rd, Shivaji Nagar, Bengaluru, Karnataka, 560001, India",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "mosque"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 1486,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "Sultan Shah Masjid"
+    },
+    {
+     "offset": 20,
+     "value": "41"
+    },
+    {
+     "offset": 24,
+     "value": "Bowring Hospital Rd"
+    },
+    {
+     "offset": 45,
+     "value": "Shivaji Nagar"
+    },
+    {
+     "offset": 60,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 71,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 82,
+     "value": "560001"
+    },
+    {
+     "offset": 90,
+     "value": "India"
+    }
+   ]
+  },
+  {
+   "description": "Dargah Hazrath Sayyed Yaqeen Shah Wali RA Mosque, Palace Rd, High Grounds, Sampangi Rama Nagar, Bengaluru, Karnataka, 560001, India",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9831,
+     "lng": 77.5877
+    }
+   },
+   "place_id": "ola-platform:5000052523090",
+   "reference": "5000052523090",
+   "structured_formatting": {
+    "main_text": "Dargah Hazrath Sayyed Yaqeen Shah Wali RA Mosque",
+    "main_text_matched_substrings": [],
+    "secondary_text": "Palace Rd, High Grounds, Sampangi Rama Nagar, Bengaluru, Karnataka, 560001, India",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "mosque"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 1483,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "Dargah Hazrath Sayyed Yaqeen Shah Wali RA Mosque"
+    },
+    {
+     "offset": 50,
+     "value": "Palace Rd"
+    },
+    {
+     "offset": 61,
+     "value": "High Grounds"
+    },
+    {
+     "offset": 75,
+     "value": "Sampangi Rama Nagar"
+    },
+    {
+     "offset": 96,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 107,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 118,
+     "value": "560001"
+    },
+    {
+     "offset": 126,
+     "value": "India"
+    }
+   ]
+  },
+  {
+   "description": "Shri Aadinath Jain Temple Shanthinagar Banglore, 7th Cross Rd, Akkithimana Halli, Bheemanna Garden, Lakshmiamma Garden, Shanti Nagar, Bengaluru, Karnataka, 560027, India",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9596,
+     "lng": 77.5989
+    }
+   },
+   "place_id": "ola-platform:5000330500852",
+   "reference": "5000330500852",
+   "structured_formatting": {
+    "main_text": "Shri Aadinath Jain Temple Shanthinagar Banglore",
+    "main_text_matched_substrings": [],
+    "secondary_text": "7th Cross Rd, Akkithimana Halli, Bheemanna Garden, Lakshmiamma Garden, Shanti Nagar, Bengaluru, Karnataka, 560027, India",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 1415,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "Shri Aadinath Jain Temple Shanthinagar Banglore"
+    },
+    {
+     "offset": 49,
+     "value": "7th Cross Rd"
+    },
+    {
+     "offset": 63,
+     "value": "Akkithimana Halli"
+    },
+    {
+     "offset": 82,
+     "value": "Bheemanna Garden"
+    },
+    {
+     "offset": 100,
+     "value": "Lakshmiamma Garden"
+    },
+    {
+     "offset": 120,
+     "value": "Shanti Nagar"
+    },
+    {
+     "offset": 134,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 145,
+     "value": "Karnataka"
+    },
+    {
+     "offset": 156,
+     "value": "560027"
+    },
+    {
+     "offset": 164,
+     "value": "India"
+    }
+   ]
+  },
+  {
+   "description": "C.S.I St. Andrew's Church, 27, Cubbon Rd, Behind Zuari Infraworld 560001, India Limited(ziil, Tasker Town, Shivaji Nagar, Bengaluru, Karnataka",
+   "matched_substrings": [],
+   "geometry": {
+    "location": {
+     "lat": 12.9792,
+     "lng": 77.6041
+    }
+   },
+   "place_id": "ola-platform:5000039660993",
+   "reference": "5000039660993",
+   "structured_formatting": {
+    "main_text": "C.S.I St. Andrew's Church",
+    "main_text_matched_substrings": [],
+    "secondary_text": "27, Cubbon Rd, Behind Zuari Infraworld 560001, India Limited(ziil, Tasker Town, Shivaji Nagar, Bengaluru, Karnataka",
+    "secondary_text_matched_substrings": []
+   },
+   "types": [
+    "place_of_worship",
+    "church"
+   ],
+   "layer": [
+    "venue"
+   ],
+   "distance_meters": 1333,
+   "terms": [
+    {
+     "offset": 0,
+     "value": "C.S.I St. Andrew's Church"
+    },
+    {
+     "offset": 27,
+     "value": "27"
+    },
+    {
+     "offset": 31,
+     "value": "Cubbon Rd"
+    },
+    {
+     "offset": 42,
+     "value": "Behind Zuari Infraworld 560001"
+    },
+    {
+     "offset": 74,
+     "value": "India Limited(ziil"
+    },
+    {
+     "offset": 94,
+     "value": "Tasker Town"
+    },
+    {
+     "offset": 107,
+     "value": "Shivaji Nagar"
+    },
+    {
+     "offset": 122,
+     "value": "Bengaluru"
+    },
+    {
+     "offset": 133,
+     "value": "Karnataka"
+    }
+   ]
+  }
+ ],
+ "info_messages": [],
+ "error_message": "",
+ "status": "ok"
+}

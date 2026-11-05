@@ -50,6 +50,15 @@ public final class ProximityPolicy {
         return fixWithin(hasAccuracy, accuracy, ageMs, MAX_RECOVERY_ACCURACY_METERS, MAX_RECOVERY_FIX_AGE_MS);
     }
 
+    /** Nearby search only needs a rough area, so a 300 m / 5 min fix is good enough. */
+    public static final float MAX_NEARBY_ACCURACY_METERS = 300f;
+    public static final long MAX_NEARBY_FIX_AGE_MS = 300_000L;
+
+    public static boolean usableForNearby(Float accuracyMeters, long ageMs) {
+        return accuracyMeters != null
+                && fixWithin(true, accuracyMeters, ageMs, MAX_NEARBY_ACCURACY_METERS, MAX_NEARBY_FIX_AGE_MS);
+    }
+
     private static boolean fixWithin(boolean hasAccuracy, float accuracy, long ageMs,
                                      float maxAccuracy, long maxAgeMs) {
         return hasAccuracy && Float.isFinite(accuracy) && accuracy >= 0f && accuracy <= maxAccuracy

@@ -70,7 +70,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
-import com.silentzone.data.places.DiscoveredPlace
+import com.silentzone.data.places.GeoPoint
+import com.silentzone.data.places.Place
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.components.EmptyMessage
@@ -79,7 +80,7 @@ import com.silentzone.ui.components.RouteGlyph
 import com.silentzone.ui.components.RowDivider
 import com.silentzone.ui.components.SoundGlyph
 import com.silentzone.ui.components.glyphModeFor
-import com.silentzone.ui.map.InteractiveMapPickerDialog
+import com.silentzone.ui.map.LocationPicker
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.permission.SetupStep
 import com.silentzone.ui.theme.AppThemeMode
@@ -119,7 +120,7 @@ fun DashboardScreen(
     var tab by rememberSaveable { mutableStateOf(HomeTab.PLACES) }
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mapOpen by remember { mutableStateOf(false) }
-    var previewPlace by remember { mutableStateOf<DiscoveredPlace?>(null) }
+    var previewPlace by remember { mutableStateOf<Place?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -293,12 +294,14 @@ fun DashboardScreen(
             is Editor.Zone -> MapSeed(current.draft.latitude, current.draft.longitude, current.draft.radius, current.draft.name)
             is Editor.Alarm -> MapSeed(current.draft.latitude, current.draft.longitude, current.draft.radius, current.draft.name)
         }
-        InteractiveMapPickerDialog(
-            initialLat = lat ?: location?.latitude ?: 0.0,
-            initialLng = lng ?: location?.longitude ?: 0.0,
-            initialRadius = radius,
+        val isTrip = current is Editor.Alarm
+        LocationPicker(
+            initial = if (lat != null && lng != null) GeoPoint(lat, lng) else null,
             initialName = name,
-            onFetchCurrentLocation = viewModel::currentLocation,
+            initialRadius = radius,
+            radiusRange = if (isTrip) 200f..3000f else 100f..1000f,
+            accent = if (isTrip) Hush.colors.arrival else Hush.colors.quiet,
+            onCurrentLocation = viewModel::currentLocation,
             onDismiss = { mapOpen = false },
             onConfirm = { pickedName, pLat, pLng, pRadius ->
                 editor = when (current) {
@@ -323,12 +326,13 @@ fun DashboardScreen(
     }
 
     previewPlace?.let { place ->
-        InteractiveMapPickerDialog(
-            initialLat = place.latitude,
-            initialLng = place.longitude,
-            initialRadius = 150f,
+        LocationPicker(
+            initial = GeoPoint(place.latitude, place.longitude),
             initialName = place.name,
-            onFetchCurrentLocation = viewModel::currentLocation,
+            initialRadius = 150f,
+            radiusRange = 100f..1000f,
+            accent = Hush.colors.quiet,
+            onCurrentLocation = viewModel::currentLocation,
             onDismiss = { previewPlace = null },
             onConfirm = { pickedName, pLat, pLng, pRadius ->
                 previewPlace = null

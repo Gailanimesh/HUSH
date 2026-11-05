@@ -18,7 +18,9 @@ import com.silentzone.data.model.CategoryRule
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.data.places.DeletedPlacesStore
-import com.silentzone.data.places.DiscoveredPlace
+import com.silentzone.data.places.GeoPoint
+import com.silentzone.data.places.Place
+import com.silentzone.data.places.PlacesException
 import com.silentzone.data.places.SmartCategoryManager
 import com.silentzone.location.LocationMonitorController
 import com.silentzone.location.ProximityPolicy
@@ -90,10 +92,10 @@ data class AlarmDraft(
 
 sealed interface ScanState {
     data object Idle : ScanState
-    data object Searching : ScanState
+    data class Partial(val done: Int, val total: Int) : ScanState
     data class Done(val count: Int, val radiusMeters: Int) : ScanState
     data class Failed(val reason: Reason) : ScanState {
-        enum class Reason { NO_LOCATION, NETWORK }
+        enum class Reason { NO_LOCATION, OFFLINE, UNAVAILABLE }
     }
 }
 
@@ -187,8 +189,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     private val _searchRadius = MutableStateFlow(1000)
     val searchRadius: StateFlow<Int> = _searchRadius.asStateFlow()
 
-    private val _places = MutableStateFlow<List<DiscoveredPlace>>(emptyList())
-    val discoveredPlaces: StateFlow<List<DiscoveredPlace>> = _places.asStateFlow()
+    private val _places = MutableStateFlow<List<Place>>(emptyList())
+    val discoveredPlaces: StateFlow<List<Place>> = _places.asStateFlow()
 
     private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
@@ -299,8 +301,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Pre-fills a new zone from a discovered place using that category's sensible defaults. */
-    suspend fun draftFor(place: DiscoveredPlace): ZoneDraft {
-        val rule = discovery.defaultsFor(place.categoryKey)
+    suspend fun draftFor(place: Place): ZoneDraft {
+        val rule = discovery.defaultsFor(place.category)
         return ZoneDraft(
             name = place.name,
             latitude = place.latitude,
@@ -308,7 +310,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             radius = rule?.defaultRadius ?: 150f,
             dwellMinutes = rule?.defaultDwell ?: 0,
             targetMode = ZoneSoundMode.normalize(rule?.targetMode ?: ZoneSoundMode.VIBRATE),
-            category = place.categoryKey
+            category = place.category
         )
     }
 
@@ -375,28 +377,43 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val radius = _searchRadius.value
         val categories = _selectedCategories.value
         scanJob = viewModelScope.launch {
-            _scanState.value = ScanState.Searching
+            _scanState.value = NearbyScan.startState(categories.size)
             _places.value = emptyList()
             try {
-                val fix = (locationHelper.getFreshHighAccuracyLocation(timeoutMs = 6_000L) ?: userLocation.value)
-                    ?.takeIf {
-                        val age = SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000L
-                        ProximityPolicy.usableForRecovery(it.hasAccuracy(), it.accuracy, age)
-                    }
+                val fix = NearbyScan.choose(
+                    locationHelper.getFreshHighAccuracyLocation(timeoutMs = 6_000L)?.asCandidate(),
+                    userLocation.value?.asCandidate()
+                )
                 if (fix == null) {
                     _scanState.value = ScanState.Failed(ScanState.Failed.Reason.NO_LOCATION)
                     return@launch
                 }
-                val found = discovery.discoverPlaces(fix.latitude, fix.longitude, radius, categories, getApplication())
-                _places.value = found
-                _scanState.value = ScanState.Done(found.size, radius)
+                var done = 0
+                app.placesRepository.nearby(GeoPoint(fix.latitude, fix.longitude), radius, categories)
+                    .collect { found ->
+                        done++
+                        _places.value = found
+                        _scanState.value = ScanState.Partial(done, categories.size)
+                    }
+                _scanState.value = ScanState.Done(_places.value.size, radius)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: PlacesException) {
+                _scanState.value = ScanState.Failed(
+                    if (e.kind == PlacesException.Kind.OFFLINE) ScanState.Failed.Reason.OFFLINE
+                    else ScanState.Failed.Reason.UNAVAILABLE
+                )
             } catch (e: Exception) {
-                _scanState.value = ScanState.Failed(ScanState.Failed.Reason.NETWORK)
+                _scanState.value = ScanState.Failed(ScanState.Failed.Reason.UNAVAILABLE)
             }
         }
     }
+
+    private fun Location.asCandidate() = NearbyScan.Candidate(
+        this,
+        if (hasAccuracy()) accuracy else null,
+        SystemClock.elapsedRealtime() - elapsedRealtimeNanos / 1_000_000L
+    )
 
     companion object {
         private const val KEY_THEME = "theme_mode"

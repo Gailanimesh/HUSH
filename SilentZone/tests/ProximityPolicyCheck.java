@@ -39,6 +39,10 @@ public class ProximityPolicyCheck {
         check(!ProximityPolicy.usableForRecovery(true, 30, 180_000), "Recovery rejects old fixes");
         check(ProximityPolicy.formatDistance(1450).equals("1.4 km") || ProximityPolicy.formatDistance(1450).equals("1.5 km"), "Distance format");
         check(ProximityPolicy.formatDistance(84).equals("80 m"), "Short distance format");
+        check(ProximityPolicy.usableForNearby(300f, 300000L), "Nearby accepts limits");
+        check(!ProximityPolicy.usableForNearby(301f, 0L), "Nearby rejects poor accuracy");
+        check(!ProximityPolicy.usableForNearby(50f, 300_001L), "Nearby rejects old fix");
+        check(!ProximityPolicy.usableForNearby(null, 0L), "Nearby rejects missing accuracy");
         System.out.println(checks + " production policy checks passed");
     }
 }
