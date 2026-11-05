@@ -21,8 +21,8 @@ import org.json.JSONObject
  * Photon answers one category in about a second. When it is down or rate-limited, [nearby] asks
  * Overpass, whose public servers take 35–40 s around Bangalore, so that path does not query per
  * category: the first call for an area fetches every Hush category in one query, and the calls
- * for the other categories share that request (or its result, for [CACHE_MILLIS]). Failures are
- * not kept: the next call asks again.
+ * for the other categories share that request (or its result, for [CACHE_MILLIS], without asking
+ * Photon again). Failures are not kept: the next call asks again.
  *
  * Overpass and Photon get separate clients: Overpass needs a long read timeout, which a slow
  * Photon must not get, since under Ola every suggestion waits for Photon as well.
@@ -61,12 +61,14 @@ class OsmPlacesProvider(
     override suspend fun nearby(center: GeoPoint, radiusMeters: Int, category: String): List<Place> {
         val tags = PlaceCategories.photonTags(category)
         if (tags.isEmpty()) return emptyList()
+        val area = Area(Math.round(center.latitude * 1e4), Math.round(center.longitude * 1e4), radiusMeters)
+        // Photon failed here moments ago and Overpass answered: use that rather than wait on Photon again.
+        areaLock.withLock { freshPlaces(area) }?.let { cached -> return cached.filter { it.category == category } }
         return try {
             photonNearby(center, radiusMeters, category, tags)
         } catch (e: PlacesException) {
             // Offline, Overpass would fail too. Otherwise (down, rate-limited) the shared query answers.
             if (e.kind == PlacesException.Kind.OFFLINE) throw e
-            val area = Area(Math.round(center.latitude * 1e4), Math.round(center.longitude * 1e4), radiusMeters)
             placesIn(area).filter { it.category == category }
         }
     }
@@ -85,38 +87,33 @@ class OsmPlacesProvider(
                 "&radius=$radiusKm&limit=$PHOTON_NEARBY_LIMIT$filters"
         )
         val places = ArrayList<Place>()
-        for (i in 0 until features.length()) {
-            val f = features.optJSONObject(i) ?: continue
-            val props = f.optJSONObject("properties") ?: continue
-            val name = props.optString("name").trim()
-            val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates")
-            if (name.isEmpty() || coords == null || coords.length() < 2) continue
-            val lat = coords.optDouble(1)
-            val lon = coords.optDouble(0)
-            if (lat.isNaN() || lon.isNaN()) continue
-            if (PlaceText.metersBetween(center.latitude, center.longitude, lat, lon) > radiusMeters) continue
-            val match = PlaceCategories.fromOsmTags(mapOf(props.optString("osm_key") to props.optString("osm_value")))
+        for (f in namedFeatures(features)) {
+            if (PlaceText.metersBetween(center.latitude, center.longitude, f.latitude, f.longitude) > radiusMeters) continue
+            val match = PlaceCategories.fromOsmTags(mapOf(f.props.optString("osm_key") to f.props.optString("osm_value")))
                 ?.takeIf { it.category == category } ?: continue
             places += Place(
-                id = photonId(props),
-                name = name,
+                id = photonId(f.props),
+                name = f.name,
                 category = category,
                 typeLabel = match.typeLabel,
-                area = photonSecondary(props),
-                latitude = lat,
-                longitude = lon
+                area = photonArea(f.props),
+                latitude = f.latitude,
+                longitude = f.longitude
             )
         }
         return places
     }
+
+    /** The cached Overpass answer for [area] while it is fresh. Call with [areaLock] held. */
+    private fun freshPlaces(area: Area): List<Place>? =
+        fetched[area]?.takeIf { now() - it.atMillis in 0 until CACHE_MILLIS }?.places
 
     /** Every Hush place in [area]: cached, shared with a request already running, or fetched now. */
     private suspend fun placesIn(area: Area): List<Place> {
         while (true) {
             var owned: CompletableDeferred<List<Place>>? = null
             val pending = areaLock.withLock {
-                val cached = fetched[area]
-                if (cached != null && now() - cached.atMillis in 0 until CACHE_MILLIS) return cached.places
+                freshPlaces(area)?.let { return it }
                 inFlight[area] ?: CompletableDeferred<List<Place>>().also {
                     inFlight[area] = it
                     owned = it
@@ -158,23 +155,17 @@ class OsmPlacesProvider(
         if (q.length < 2) return emptyList()
         val bias = near?.let { "&lat=${it.latitude}&lon=${it.longitude}" }.orEmpty()
         val url = "$photonBase/api?q=${enc(q)}$bias&limit=8"
-        val features = photonFeatures(url)
         val out = ArrayList<Suggestion>()
         val types = HashMap<String, String>()
-        for (i in 0 until features.length()) {
-            val f = features.optJSONObject(i) ?: continue
-            val props = f.optJSONObject("properties") ?: continue
-            val name = props.optString("name").trim()
-            val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates")
-            if (name.isEmpty() || coords == null || coords.length() < 2) continue
-            val sid = photonId(props)
-            types[sid] = humanise(props.optString("osm_value"))
+        for (f in namedFeatures(photonFeatures(url))) {
+            val sid = photonId(f.props)
+            types[sid] = humanise(f.props.optString("osm_value"))
             out += Suggestion(
                 id = sid,
-                primary = name,
-                secondary = photonSecondary(props),
-                latitude = coords.getDouble(1),
-                longitude = coords.getDouble(0)
+                primary = f.name,
+                secondary = photonSecondary(f.props),
+                latitude = f.latitude,
+                longitude = f.longitude
             )
         }
         suggestionTypes = types
@@ -197,23 +188,16 @@ class OsmPlacesProvider(
 
     override suspend fun placeAt(point: GeoPoint): Place? {
         val features = photonFeatures("$photonBase/reverse?lat=${point.latitude}&lon=${point.longitude}")
-        for (i in 0 until features.length()) {
-            val f = features.optJSONObject(i) ?: continue
-            val props = f.optJSONObject("properties") ?: continue
-            val name = props.optString("name").trim()
-            val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates")
-            if (name.isEmpty() || coords == null || coords.length() < 2) continue
-            return Place(
-                id = photonId(props),
-                name = name,
-                category = null,
-                typeLabel = humanise(props.optString("osm_value")),
-                area = photonSecondary(props),
-                latitude = coords.getDouble(1),
-                longitude = coords.getDouble(0)
-            )
-        }
-        return null
+        val f = namedFeatures(features).firstOrNull() ?: return null
+        return Place(
+            id = photonId(f.props),
+            name = f.name,
+            category = null,
+            typeLabel = humanise(f.props.optString("osm_value")),
+            area = photonArea(f.props),
+            latitude = f.latitude,
+            longitude = f.longitude
+        )
     }
 
     /** One query for every Hush category in [area]. */
@@ -274,11 +258,34 @@ class OsmPlacesProvider(
             val kind = if (resp.code == 429) PlacesException.Kind.QUOTA else PlacesException.Kind.UNAVAILABLE
             throw PlacesException(kind, "Photon HTTP ${resp.code}")
         }
-        return try {
-            JSONObject(resp.body).optJSONArray("features") ?: JSONArray()
+        val json = try {
+            JSONObject(resp.body)
         } catch (e: Exception) {
             throw PlacesException(PlacesException.Kind.UNAVAILABLE, "Photon returned invalid JSON", e)
         }
+        // An answer without a features array is malformed, not empty.
+        return json.optJSONArray("features")
+            ?: throw PlacesException(PlacesException.Kind.UNAVAILABLE, "Photon returned no features")
+    }
+
+    /** A Photon feature with a name and usable coordinates. */
+    private class PhotonFeature(val props: JSONObject, val name: String, val latitude: Double, val longitude: Double)
+
+    /** The [features] that have a name and usable coordinates, in Photon's order. */
+    private fun namedFeatures(features: JSONArray): List<PhotonFeature> {
+        val out = ArrayList<PhotonFeature>(features.length())
+        for (i in 0 until features.length()) {
+            val f = features.optJSONObject(i) ?: continue
+            val props = f.optJSONObject("properties") ?: continue
+            val name = props.optString("name").trim()
+            val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+            // [lon, lat]; NaN where a value is missing or not a number.
+            val lat = coords.optDouble(1)
+            val lon = coords.optDouble(0)
+            if (name.isEmpty() || lat.isNaN() || lon.isNaN()) continue
+            out += PhotonFeature(props, name, lat, lon)
+        }
+        return out
     }
 
     private fun toPlace(el: JSONObject): Place? {
@@ -308,12 +315,28 @@ class OsmPlacesProvider(
     private fun photonId(props: JSONObject): String =
         "osm:${props.optString("osm_type").lowercase()}/${props.optLong("osm_id")}"
 
+    /** The area line for a suggestion (Photon's search). */
     private fun photonSecondary(props: JSONObject): String? {
         val parts = listOf("district", "city")
             .map { props.optString(it).trim() }
             .filter { it.isNotEmpty() }
         val chosen = parts.ifEmpty { listOf(props.optString("state").trim()).filter { it.isNotEmpty() } }
         return PlaceText.cleanArea(chosen.joinToString(", "))
+    }
+
+    /**
+     * The area line for a Photon /reverse result: the neighbourhood, then the city. /reverse names
+     * the neighbourhood in `locality` (`district` is rare), and its `city` often starts with one
+     * ("Indira Nagar, Bangalore"), so only the city's last part follows the neighbourhood.
+     */
+    private fun photonArea(props: JSONObject): String? {
+        val local = listOf("locality", "district").map { props.optString(it).trim() }.firstOrNull { it.isNotEmpty() }
+        val city = props.optString("city").trim()
+        return when {
+            local != null -> PlaceText.cleanArea("$local, ${city.substringAfterLast(',').trim()}")
+            city.isNotEmpty() -> PlaceText.cleanArea(city)
+            else -> props.optString("state").trim().ifEmpty { null }
+        }
     }
 
     private fun humanise(value: String): String {

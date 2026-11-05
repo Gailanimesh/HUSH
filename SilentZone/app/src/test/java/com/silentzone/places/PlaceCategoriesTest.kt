@@ -166,6 +166,16 @@ class PlaceCategoriesTest {
     }
 
     @Test
+    fun osmSelectorsAndPhotonTagsCoverTheSameCategories() {
+        // Overpass is Photon's backup for Nearby, so the two must know the same categories.
+        val categories = CategoryRule.defaultRules().map { it.categoryKey } +
+            SmartCategoryManager.ALL_CATEGORIES + "no-such-category"
+        categories.forEach {
+            assertEquals(it, PlaceCategories.osmSelectors(it).isNotEmpty(), PlaceCategories.photonTags(it).isNotEmpty())
+        }
+    }
+
+    @Test
     fun photonTagsMapBackToTheirCategory() {
         // Nearby keeps a Photon feature only when its osm_key/osm_value maps to the category asked for.
         SmartCategoryManager.ALL_CATEGORIES.forEach { category ->

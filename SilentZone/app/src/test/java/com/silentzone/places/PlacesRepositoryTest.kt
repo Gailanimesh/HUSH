@@ -1,6 +1,9 @@
 package com.silentzone.places
 
 import com.silentzone.data.places.GeoPoint
+import com.silentzone.data.places.HttpClient
+import com.silentzone.data.places.HttpResponse
+import com.silentzone.data.places.OsmPlacesProvider
 import com.silentzone.data.places.Place
 import com.silentzone.data.places.PlacesException
 import com.silentzone.data.places.PlacesProvider
@@ -250,6 +253,30 @@ class PlacesRepositoryTest {
         )
         assertEquals(listOf("ola:1", "osm:2"), repo.suggest("q", center).map { it.id })
         assertEquals(1_000, currentTime)
+    }
+
+    @Test
+    fun photonBodyWithoutFeaturesKeepsOlaSuggestionsAndFailsOsmAlone() = runTest {
+        // A 200 from Photon without a features array is malformed, not "no results".
+        val photon = object : HttpClient {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResponse =
+                HttpResponse(200, """{"type":"FeatureCollection"}""")
+            override suspend fun postForm(
+                url: String,
+                form: Map<String, String>,
+                headers: Map<String, String>
+            ): HttpResponse = error("Photon is GET only")
+        }
+        val osm = OsmPlacesProvider(photon, photonHttp = photon)
+        val ola = located("ola:A", "Hudson Memorial Church", 1.0)
+        val underOla = newRepo(FakeProvider("ola", onSuggest = { listOf(ola) }), osm)
+        assertEquals(listOf(ola), underOla.suggest("hudson", center))
+        try {
+            newRepo(osm, null).suggest("hudson", center)
+            fail("expected exception")
+        } catch (e: PlacesException) {
+            assertEquals(PlacesException.Kind.UNAVAILABLE, e.kind)
+        }
     }
 
     @Test

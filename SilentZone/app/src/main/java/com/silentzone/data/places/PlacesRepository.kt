@@ -31,7 +31,8 @@ class PlacesRepository(
 
     fun nearby(center: GeoPoint, radiusMeters: Int, categories: Set<String>): Flow<List<Place>> = channelFlow {
         val semaphore = Semaphore(if (usingOla) 3 else 2)
-        // Overpass allows two concurrent queries per client, so the fallback gets its own bound.
+        // The OSM fallback asks Photon, then Overpass when Photon fails: free public services
+        // (Overpass allows two queries at a time per client), so the fallback gets its own bound.
         val fallbackGate = Semaphore(2)
         val mutex = Mutex()
         val merged = MergeBuffer()

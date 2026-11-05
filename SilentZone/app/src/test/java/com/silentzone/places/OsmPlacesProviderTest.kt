@@ -134,16 +134,34 @@ class OsmPlacesProviderTest {
         // In Photon's order; the unnamed clinic and Manipal Hospital (1.6 km away) are dropped.
         assertEquals(
             listOf(
-                Place("osm:n/4820117731", "Apollo Clinic", healthcare, "Clinic", "Bengaluru", 12.9700, 77.6408),
-                Place("osm:n/6203345518", "Dr. Murthy's Clinic", healthcare, "Doctor", "Karnataka", 12.9688, 77.6445),
-                Place("osm:w/118745329", "Chinmaya Mission Hospital", healthcare, "Hospital", "Bengaluru", 12.9781, 77.6380)
+                Place("osm:n/4820117731", "Apollo Clinic", healthcare, "Clinic", "HAL 2nd Stage, Bengaluru", 12.9700, 77.6408),
+                Place("osm:n/6203345518", "Dr. Murthy's Clinic", healthcare, "Doctor", "Indiranagar", 12.9688, 77.6445),
+                // Live /reverse shape: the city names a neighbourhood before the city itself.
+                Place("osm:n/7104482215", "Sri Sai Clinic", healthcare, "Clinic", "Old Thippasandra, Bangalore", 12.9738, 77.6468),
+                Place(
+                    "osm:w/118745329", "Chinmaya Mission Hospital", healthcare, "Hospital", "Indiranagar, Bengaluru",
+                    12.9781, 77.6380
+                )
             ),
             p.nearby(indiranagar, 1000, healthcare)
         )
-        // Chinmaya Mission Hospital is 770 m away.
+        // Sri Sai Clinic is 640 m away, Chinmaya Mission Hospital 770 m.
         assertEquals(
             listOf("Apollo Clinic", "Dr. Murthy's Clinic"),
             p.nearby(indiranagar, 600, healthcare).map { it.name }
+        )
+    }
+
+    @Test
+    fun photonNearbyDropsWhatItCannotPlaceAndKeepsNamesIntact() = runTest {
+        val (p, _) = photon(HttpResponse(200, fixture("photon_reverse_worship.json")))
+        // Dropped: a building=temple (not a Hush category), a feature without coordinates, one with a null longitude.
+        assertEquals(
+            listOf(
+                Place("osm:n/7712030114", "ಶ್ರೀ ರಾಮ ಮಂದಿರ", worship, "Place of worship", "HAL 2nd Stage, Bengaluru", 12.9725, 77.6418),
+                Place("osm:n/5877201954", "Masjid-e-Noor", worship, "Place of worship", "Indiranagar, Bengaluru", 12.9700, 77.6440)
+            ),
+            p.nearby(indiranagar, 1000, worship)
         )
     }
 
@@ -152,14 +170,47 @@ class OsmPlacesProviderTest {
         val photon = FakeHttp(
             mutableListOf(HttpResponse(503, ""), HttpResponse(200, "<html>Bad gateway"), HttpResponse(429, ""))
         )
-        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)), latencyMs = 1_000)
         val p = osm(photon, overpass)
-        assertEquals(listOf("osm:node/1"), p.nearby(center, 1500, worship).map { it.id })
-        assertEquals(listOf("osm:node/2"), p.nearby(center, 1500, theater).map { it.id })
-        assertEquals(listOf("osm:node/3"), p.nearby(center, 1500, cafe).map { it.id })
+        // At once, so that no category finds the Overpass answer already cached.
+        val results = listOf(worship, theater, cafe)
+            .map { category -> async { p.nearby(center, 1500, category) } }
+            .awaitAll()
+        assertEquals(
+            listOf(listOf("osm:node/1"), listOf("osm:node/2"), listOf("osm:node/3")),
+            results.map { list -> list.map { it.id } }
+        )
         // Photon was asked first every time; one shared Overpass query answered all three.
         assertEquals(3, photon.urls.size)
         assertTrue(photon.urls.all { it.startsWith("https://photon.komoot.io/reverse?") })
+        assertEquals(1, overpass.forms.size)
+    }
+
+    @Test
+    fun aCachedOverpassAnswerIsServedWithoutAskingPhoton() = runTest {
+        val photon = FakeHttp(mutableListOf(HttpResponse(503, ""), HttpResponse(200, noFeatures)))
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val p = osm(photon, overpass)
+        p.nearby(center, 1500, worship)
+        assertEquals(listOf("osm:node/2"), p.nearby(center, 1500, theater).map { it.id })
+        assertEquals(1, photon.urls.size)
+        assertEquals(1, overpass.forms.size)
+        // Another radius is another area, with no Overpass answer yet: Photon is asked.
+        assertTrue(p.nearby(center, 3000, theater).isEmpty())
+        assertEquals(2, photon.urls.size)
+        assertEquals(1, overpass.forms.size)
+    }
+
+    @Test
+    fun photonBodyWithoutFeaturesIsUnavailable() = runTest {
+        val noArray = HttpResponse(200, """{"type":"FeatureCollection"}""")
+        val (p, _) = photon(noArray, noArray)
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.suggest("st mary", null) })
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.placeAt(center) })
+        // Nearby takes it as Photon failing, and asks Overpass.
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val q = osm(FakeHttp(mutableListOf(noArray)), overpass)
+        assertEquals(listOf("osm:node/1"), q.nearby(center, 1500, worship).map { it.id })
         assertEquals(1, overpass.forms.size)
     }
 
@@ -329,7 +380,7 @@ class OsmPlacesProviderTest {
     }
 
     @Test
-    fun categoriesWithoutSelectorsMakeNoRequest() = runTest {
+    fun unknownCategoryMakesNoRequest() = runTest {
         val photon = FakeHttp(mutableListOf())
         val overpass = FakeHttp(mutableListOf())
         assertTrue(osm(photon, overpass).nearby(center, 1500, "no-such-category").isEmpty())
@@ -497,5 +548,48 @@ class OsmPlacesProviderTest {
         val place = p.placeAt(GeoPoint(12.9837, 77.6046))
         assertTrue(http.urls.single().contains("/reverse?lat=12.9837&lon=77.6046"))
         assertEquals("Blue Tokai", place?.name)
+    }
+
+    /** A /reverse answer holding one café with these address properties. */
+    private fun reverseAnswer(vararg address: Pair<String, String>): HttpResponse {
+        val props = address.joinToString("") { (k, v) -> ",\"$k\":\"$v\"" }
+        return HttpResponse(
+            200,
+            """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[77.6412,12.9719]},"properties":{"osm_type":"N","osm_id":1,"osm_key":"amenity","osm_value":"cafe","name":"Third Wave Coffee"$props}}]}"""
+        )
+    }
+
+    @Test
+    fun placeAtAreaIsTheNeighbourhoodAndTheCity() = runTest {
+        val cases = listOf(
+            // Live /reverse shape: a locality, and a city that names a neighbourhood first.
+            reverseAnswer(
+                "street" to "9th Main Road", "locality" to "Old Thippasandra", "city" to "Indira Nagar, Bangalore",
+                "county" to "Bangalore East", "state" to "Karnataka"
+            ) to "Old Thippasandra, Bangalore",
+            reverseAnswer("locality" to "Indiranagar", "city" to "Bengaluru", "state" to "Karnataka") to "Indiranagar, Bengaluru",
+            reverseAnswer("locality" to "Shivaji Nagar", "city" to "Shivajinagar, Bengaluru") to "Shivaji Nagar, Bengaluru",
+            reverseAnswer("locality" to " ", "district" to "Richmond Town", "city" to "Bengaluru") to "Richmond Town, Bengaluru",
+            reverseAnswer("locality" to "Indiranagar", "state" to "Karnataka") to "Indiranagar",
+            reverseAnswer("city" to "Indira Nagar, Bangalore", "state" to "Karnataka") to "Indira Nagar, Bangalore",
+            reverseAnswer("county" to "Bangalore East", "state" to "Karnataka") to "Karnataka",
+            reverseAnswer("country" to "India") to null
+        )
+        val (p, _) = photon(*cases.map { it.first }.toTypedArray())
+        cases.forEachIndexed { i, (_, area) -> assertEquals("case $i", area, p.placeAt(indiranagar)?.area) }
+    }
+
+    @Test
+    fun placeAtSkipsFeaturesWithoutUsableCoordinates() = runTest {
+        val (p, _) = photon(
+            HttpResponse(
+                200,
+                """{"type":"FeatureCollection","features":[
+                    {"type":"Feature","geometry":{"type":"Point","coordinates":[null,12.9720]},"properties":{"osm_type":"N","osm_id":1,"osm_key":"amenity","osm_value":"cafe","name":"Broken Cafe"}},
+                    {"type":"Feature","geometry":{"type":"Point","coordinates":[77.6413,12.9721]},"properties":{"osm_type":"N","osm_id":2,"osm_key":"amenity","osm_value":"cafe","name":"Third Wave Coffee"}}
+                ]}"""
+            )
+        )
+        assertEquals("Third Wave Coffee", p.placeAt(indiranagar)?.name)
     }
 }
