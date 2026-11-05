@@ -42,7 +42,7 @@ class SilentZoneApp : Application() {
     }
 
     val smartCategoryManager by lazy {
-        SmartCategoryManager(categoryRuleRepository, placeDiscoveryService)
+        SmartCategoryManager(categoryRuleRepository)
     }
 
     override fun onCreate() {

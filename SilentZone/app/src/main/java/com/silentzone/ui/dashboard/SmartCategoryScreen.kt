@@ -41,7 +41,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.silentzone.data.model.CategoryRule
-import com.silentzone.data.places.DiscoveredPlace
+import com.silentzone.data.places.Place
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.ui.components.FieldLabel
 import com.silentzone.ui.components.GroupedList
@@ -68,13 +68,13 @@ private val RADIUS_PRESETS = listOf(500, 1000, 2000, 5000)
 fun LazyListScope.nearbySection(
     selectedCategories: Set<String>,
     searchRadius: Int,
-    places: List<DiscoveredPlace>,
+    places: List<Place>,
     scanState: ScanState,
     onToggleCategory: (String) -> Unit,
     onRadius: (Int) -> Unit,
     onSearch: () -> Unit,
-    onOpenPlace: (DiscoveredPlace) -> Unit,
-    onViewOnMap: (DiscoveredPlace) -> Unit
+    onOpenPlace: (Place) -> Unit,
+    onViewOnMap: (Place) -> Unit
 ) {
     item(key = "nearby-intro") {
         androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 20.dp)) {
@@ -116,14 +116,15 @@ fun LazyListScope.nearbySection(
                 accent = Hush.colors.quiet
             )
             Spacer(Modifier.height(20.dp))
+            val scanning = scanState == ScanState.Searching || scanState is ScanState.Partial
             Button(
                 onClick = onSearch,
-                enabled = scanState != ScanState.Searching,
+                enabled = !scanning,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.quiet, contentColor = Hush.colors.onQuiet),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
             ) {
-                if (scanState == ScanState.Searching) {
+                if (scanning) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Hush.colors.onQuiet)
                     Spacer(Modifier.width(12.dp))
                     Text("Searching near you")
@@ -135,9 +136,11 @@ fun LazyListScope.nearbySection(
                 is ScanState.Done -> if (scanState.count == 0) {
                     "Nothing found within ${ProximityPolicy.formatDistance(scanState.radiusMeters.toFloat())}. Try a wider distance or more kinds of place."
                 } else null
+                is ScanState.Partial -> "Searching… ${scanState.done} of ${scanState.total} kinds checked"
                 is ScanState.Failed -> when (scanState.reason) {
-                    ScanState.Failed.Reason.NO_LOCATION -> "Hush needs a precise, recent location to search. Turn on location and try again outdoors or near a window."
-                    ScanState.Failed.Reason.NETWORK -> "Search needs an internet connection. Check it and try again."
+                    ScanState.Failed.Reason.NO_LOCATION -> "Turn on location, or search a place by name."
+                    ScanState.Failed.Reason.OFFLINE -> "Search needs internet. Check your connection and try again."
+                    ScanState.Failed.Reason.UNAVAILABLE -> "Place search isn't responding right now. Try again in a minute."
                 }
                 else -> null
             }
@@ -172,7 +175,7 @@ fun LazyListScope.nearbySection(
                                 Modifier.size(44.dp).clip(CircleShape).background(Hush.colors.quietContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(categoryIcon(place.categoryKey), contentDescription = null, tint = Hush.colors.quiet, modifier = Modifier.size(20.dp))
+                                Icon(categoryIcon(place.category), contentDescription = null, tint = Hush.colors.quiet, modifier = Modifier.size(20.dp))
                             }
                         },
                         trailing = {
@@ -183,7 +186,7 @@ fun LazyListScope.nearbySection(
                     ) {
                         Text(place.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${place.categoryLabel}, ${ProximityPolicy.formatDistance(place.distanceMeters.toFloat())} away",
+                            "${place.typeLabel}, ${ProximityPolicy.formatDistance(place.distanceMeters.toFloat())} away",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

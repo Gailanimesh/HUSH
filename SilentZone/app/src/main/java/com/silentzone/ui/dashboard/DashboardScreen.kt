@@ -70,7 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
-import com.silentzone.data.places.DiscoveredPlace
+import com.silentzone.data.places.Place
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.components.EmptyMessage
@@ -119,7 +119,7 @@ fun DashboardScreen(
     var tab by rememberSaveable { mutableStateOf(HomeTab.PLACES) }
     var editor by remember { mutableStateOf<Editor?>(null) }
     var mapOpen by remember { mutableStateOf(false) }
-    var previewPlace by remember { mutableStateOf<DiscoveredPlace?>(null) }
+    var previewPlace by remember { mutableStateOf<Place?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
