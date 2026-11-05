@@ -23,11 +23,15 @@ class OsmPlacesProviderTest {
 
     private fun fixture(name: String) = javaClass.getResource("/places/$name")!!.readText()
 
-    private class FakeHttp(private val responses: MutableList<HttpResponse>) : HttpClient {
+    private class FakeHttp(
+        private val responses: MutableList<HttpResponse>,
+        private val failure: Throwable? = null
+    ) : HttpClient {
         val urls = mutableListOf<String>()
         val forms = mutableListOf<Map<String, String>>()
         override suspend fun get(url: String, headers: Map<String, String>): HttpResponse {
             urls += url
+            failure?.let { throw it }
             return responses.removeAt(0)
         }
         override suspend fun postForm(
@@ -37,6 +41,7 @@ class OsmPlacesProviderTest {
         ): HttpResponse {
             urls += url
             forms += form
+            failure?.let { throw it }
             return responses.removeAt(0)
         }
     }
@@ -121,6 +126,89 @@ class OsmPlacesProviderTest {
         val (p, http) = provider()
         assertTrue(p.suggest(" a ", null).isEmpty())
         assertTrue(http.urls.isEmpty())
+    }
+
+    private fun failing(t: Throwable): Pair<OsmPlacesProvider, FakeHttp> {
+        val http = FakeHttp(mutableListOf(), t)
+        return OsmPlacesProvider(http, listOf("https://m1", "https://m2")) to http
+    }
+
+    private suspend fun kindOf(block: suspend () -> Unit): PlacesException.Kind {
+        try {
+            block()
+        } catch (e: PlacesException) {
+            return e.kind
+        }
+        fail("expected PlacesException")
+        throw IllegalStateException()
+    }
+
+    @Test
+    fun all429MirrorsThrowQuota() = runTest {
+        val (p, _) = provider(HttpResponse(429, ""), HttpResponse(429, ""))
+        assertEquals(PlacesException.Kind.QUOTA, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
+    }
+
+    @Test
+    fun mixed429And504ThrowQuota() = runTest {
+        val (p, _) = provider(HttpResponse(504, ""), HttpResponse(429, ""))
+        assertEquals(PlacesException.Kind.QUOTA, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
+    }
+
+    @Test
+    fun offlineOnFirstMirrorPropagatesWithoutTryingSecond() = runTest {
+        val (p, http) = failing(PlacesException(PlacesException.Kind.OFFLINE, "offline"))
+        assertEquals(PlacesException.Kind.OFFLINE, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
+        assertEquals(1, http.urls.size)
+    }
+
+    @Test
+    fun malformedOverpassBodyOnAllMirrorsThrowsUnavailable() = runTest {
+        val (p, _) = provider(HttpResponse(200, "<html>nope"), HttpResponse(200, "{bad"))
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
+    }
+
+    @Test
+    fun photonNon2xxMapsToUnavailableAnd429ToQuota() = runTest {
+        val (p500, _) = provider(HttpResponse(503, ""))
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p500.suggest("st mary", null) })
+        val (p429, _) = provider(HttpResponse(429, ""))
+        assertEquals(PlacesException.Kind.QUOTA, kindOf { p429.suggest("st mary", null) })
+        val (r429, _) = provider(HttpResponse(429, ""))
+        assertEquals(PlacesException.Kind.QUOTA, kindOf { r429.placeAt(center) })
+    }
+
+    @Test
+    fun malformedPhotonBodyThrowsUnavailable() = runTest {
+        val (p, _) = provider(HttpResponse(200, "not json"))
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.suggest("st mary", null) })
+    }
+
+    @Test
+    fun cancellationEscapesUnchanged() = runTest {
+        val ce = kotlinx.coroutines.CancellationException("cancelled")
+        val (p, _) = failing(ce)
+        try {
+            p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP)
+            fail("expected cancellation")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            assertTrue(e === ce)
+        }
+        try {
+            p.suggest("st mary", null)
+            fail("expected cancellation")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            assertTrue(e === ce)
+        }
+    }
+
+    @Test
+    fun resolveUsesHumanisedOsmValueFromLatestSuggest() = runTest {
+        val (p, _) = provider(HttpResponse(200, fixture("photon_search.json")))
+        val first = p.suggest("st mary", center).first()
+        val place = p.resolve(first)
+        assertEquals("Place of worship", place?.typeLabel)
+        assertEquals(first.primary, place?.name)
     }
 
     @Test

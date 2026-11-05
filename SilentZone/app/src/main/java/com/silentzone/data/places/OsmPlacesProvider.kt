@@ -17,6 +17,10 @@ class OsmPlacesProvider(
 
     override val id: String = "osm"
 
+    /** Suggestion id -> humanised Photon osm_value, from the latest suggest() call. */
+    @Volatile
+    private var suggestionTypes: Map<String, String> = emptyMap()
+
     override suspend fun nearby(center: GeoPoint, radiusMeters: Int, category: String): List<Place> {
         val query = buildQuery(center, radiusMeters, category)
         val elements = fetchElements(query)
@@ -34,20 +38,24 @@ class OsmPlacesProvider(
         val url = "$photonBase/api?q=${enc(q)}$bias&limit=8"
         val features = photonFeatures(url)
         val out = ArrayList<Suggestion>()
+        val types = HashMap<String, String>()
         for (i in 0 until features.length()) {
             val f = features.optJSONObject(i) ?: continue
             val props = f.optJSONObject("properties") ?: continue
             val name = props.optString("name").trim()
             val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates")
             if (name.isEmpty() || coords == null || coords.length() < 2) continue
+            val sid = photonId(props)
+            types[sid] = humanise(props.optString("osm_value"))
             out += Suggestion(
-                id = photonId(props),
+                id = sid,
                 primary = name,
                 secondary = photonSecondary(props),
                 latitude = coords.getDouble(1),
                 longitude = coords.getDouble(0)
             )
         }
+        suggestionTypes = types
         return out
     }
 
@@ -58,7 +66,7 @@ class OsmPlacesProvider(
             id = suggestion.id,
             name = suggestion.primary,
             category = null,
-            typeLabel = "Place",
+            typeLabel = suggestionTypes[suggestion.id] ?: "Place",
             area = suggestion.secondary,
             latitude = lat,
             longitude = lon
@@ -95,9 +103,11 @@ class OsmPlacesProvider(
     }
 
     private suspend fun fetchElements(query: String): JSONArray {
+        var sawQuota = false
         for (mirror in overpassMirrors) {
             try {
                 val resp = http.postForm(mirror, mapOf("data" to query))
+                if (resp.code == 429) sawQuota = true
                 if (resp.code !in 200..299) continue
                 val json = JSONObject(resp.body)
                 val elements = json.optJSONArray("elements") ?: JSONArray()
@@ -111,7 +121,10 @@ class OsmPlacesProvider(
                 // malformed body: try next mirror
             }
         }
-        throw PlacesException(PlacesException.Kind.UNAVAILABLE, "All Overpass mirrors failed")
+        throw PlacesException(
+            if (sawQuota) PlacesException.Kind.QUOTA else PlacesException.Kind.UNAVAILABLE,
+            "All Overpass mirrors failed"
+        )
     }
 
     private suspend fun photonFeatures(url: String): JSONArray {
@@ -125,7 +138,8 @@ class OsmPlacesProvider(
             throw PlacesException(PlacesException.Kind.UNAVAILABLE, "Photon request failed", e)
         }
         if (resp.code !in 200..299) {
-            throw PlacesException(PlacesException.Kind.UNAVAILABLE, "Photon HTTP ${resp.code}")
+            val kind = if (resp.code == 429) PlacesException.Kind.QUOTA else PlacesException.Kind.UNAVAILABLE
+            throw PlacesException(kind, "Photon HTTP ${resp.code}")
         }
         return try {
             JSONObject(resp.body).optJSONArray("features") ?: JSONArray()
