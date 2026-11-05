@@ -2,6 +2,8 @@ package com.silentzone.ui.map
 
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Dispatcher
+import okhttp3.Headers
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import org.maplibre.android.module.http.HttpRequestUtil
@@ -28,7 +30,9 @@ object OlaMapAuth {
                 val request = chain.request()
                 val url = request.url.toString()
                 val keyed = withOlaKey(url, key)
-                chain.proceed(if (keyed == url) request else request.newBuilder().url(keyed).build())
+                val response = chain.proceed(if (keyed == url) request else request.newBuilder().url(keyed).build())
+                val cached = withTileJsonCaching(request.url, response.headers)
+                if (cached == response.headers) response else response.newBuilder().headers(cached).build()
             }
             .build()
         HttpRequestUtil.setOkHttpClient(client)
@@ -40,5 +44,25 @@ object OlaMapAuth {
         val parsed = url.toHttpUrlOrNull() ?: return url
         if (!parsed.isHttps || parsed.host != OLA_HOST || parsed.queryParameter(KEY_PARAM) != null) return url
         return parsed.newBuilder().addQueryParameter(KEY_PARAM, key).build().toString()
+    }
+
+    /**
+     * Ola serves its TileJSON (the `.json` files under `/tiles/vector/v1/data/`) already expired (`max-age=0, no-cache`,
+     * `Expires` equal to `Date`), so MapLibre treats the source as stale on arrival and refetches it
+     * every ~2 s while the map is open. For that resource only, [headers] gets `Cache-Control:
+     * max-age=3600` with `Expires` and `Pragma` removed; `ETag` and the rest are kept. Everything else
+     * (style.json, tiles, sprites, glyphs, other hosts) is returned unchanged.
+     */
+    internal fun withTileJsonCaching(url: HttpUrl, headers: Headers): Headers {
+        val path = url.encodedPath
+        if (!url.isHttps || url.host != OLA_HOST ||
+            !path.startsWith("/tiles/vector/v1/data/") || !path.endsWith(".json")
+        ) return headers
+        return headers.newBuilder()
+            .removeAll("Cache-Control")
+            .removeAll("Expires")
+            .removeAll("Pragma")
+            .add("Cache-Control", "max-age=3600")
+            .build()
     }
 }
