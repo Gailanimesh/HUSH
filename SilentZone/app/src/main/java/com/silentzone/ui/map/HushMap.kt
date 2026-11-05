@@ -42,7 +42,6 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
-import kotlin.math.abs
 import kotlin.math.cos
 
 private const val RADIUS_SOURCE = "hush-radius-src"
@@ -77,9 +76,6 @@ fun HushMap(
 
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleVersion by remember { mutableIntStateOf(0) }
-    var center by remember { mutableStateOf(camera) }
-    var lastIdle by remember { mutableStateOf<GeoPoint?>(null) }
-    var lastIdleZoom by remember { mutableStateOf(Double.NaN) }
     var usingFallback by remember { mutableStateOf(false) }
 
     val accent = Hush.colors.quiet.toArgb()
@@ -92,6 +88,7 @@ fun HushMap(
     val latestPoiTap by rememberUpdatedState(onPoiTap)
     val latestCamera by rememberUpdatedState(camera)
     val latestZoom by rememberUpdatedState(zoom)
+    val latestRadius by rememberUpdatedState(radiusMeters)
 
     // Lifecycle forwarding. `reached` tracks how far the MapView has been driven so a composable
     // leaving composition can unwind exactly the remaining steps (no leaked GL surface).
@@ -137,10 +134,13 @@ fun HushMap(
             val m = mapRef ?: return@OnCameraIdleListener
             val t = m.cameraPosition.target ?: return@OnCameraIdleListener
             val p = GeoPoint(t.latitude, t.longitude)
-            lastIdle = p
-            lastIdleZoom = m.cameraPosition.zoom
-            center = p
             latestIdle(p)
+        }
+        val moveListener = MapLibreMap.OnCameraMoveListener {
+            val m = mapRef ?: return@OnCameraMoveListener
+            val t = m.cameraPosition.target ?: return@OnCameraMoveListener
+            val src = m.style?.getSourceAs<GeoJsonSource>(RADIUS_SOURCE) ?: return@OnCameraMoveListener
+            src.setGeoJson(circleOf(GeoPoint(t.latitude, t.longitude), latestRadius))
         }
         val clickListener = MapLibreMap.OnMapClickListener { latLng ->
             val m = mapRef ?: return@OnMapClickListener false
@@ -165,6 +165,7 @@ fun HushMap(
             val c = latestCamera
             m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(c.latitude, c.longitude), latestZoom))
             m.addOnCameraIdleListener(idleListener)
+            m.addOnCameraMoveListener(moveListener)
             m.addOnMapClickListener(clickListener)
             map = m
         }
@@ -172,6 +173,7 @@ fun HushMap(
             disposed = true
             mapView.removeOnDidFailLoadingMapListener(failListener)
             mapRef?.removeOnCameraIdleListener(idleListener)
+            mapRef?.removeOnCameraMoveListener(moveListener)
             mapRef?.removeOnMapClickListener(clickListener)
             map = null
         }
@@ -188,20 +190,29 @@ fun HushMap(
         }
     }
 
-    // External camera changes only; skip when equal to what the map itself last reported.
-    LaunchedEffect(map, camera, zoom) {
+    // External camera moves change the position only and keep the user's zoom.
+    LaunchedEffect(map, camera) {
         val m = map ?: return@LaunchedEffect
-        val sameSpot = lastIdle == camera
-        val sameZoom = !lastIdleZoom.isNaN() && abs(lastIdleZoom - zoom) < 0.01
-        if (sameSpot && sameZoom) return@LaunchedEffect
-        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(camera.latitude, camera.longitude), zoom))
+        val t = m.cameraPosition.target
+        if (!shouldMoveCamera(t?.latitude, t?.longitude, camera)) return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.newLatLng(LatLng(camera.latitude, camera.longitude)))
     }
 
-    // Radius circle.
-    LaunchedEffect(styleVersion, radiusMeters, center) {
-        val style = map?.style ?: return@LaunchedEffect
+    // The zoom parameter is applied only when it changes (or differs from the current zoom).
+    LaunchedEffect(map, zoom) {
+        val m = map ?: return@LaunchedEffect
+        if (!shouldApplyZoom(m.cameraPosition.zoom, zoom)) return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.zoomTo(zoom))
+    }
+
+    // Radius circle, centred on the map centre (kept in sync while moving by moveListener).
+    LaunchedEffect(styleVersion, radiusMeters, camera) {
+        val m = map ?: return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
-        style.getSourceAs<GeoJsonSource>(RADIUS_SOURCE)?.setGeoJson(circleOf(center, radiusMeters))
+        val t = m.cameraPosition.target ?: return@LaunchedEffect
+        style.getSourceAs<GeoJsonSource>(RADIUS_SOURCE)
+            ?.setGeoJson(circleOf(GeoPoint(t.latitude, t.longitude), radiusMeters))
     }
 
     // User location dot, only if a location permission is already granted (never requested here).
