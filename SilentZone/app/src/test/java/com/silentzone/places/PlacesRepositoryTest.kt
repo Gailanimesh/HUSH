@@ -13,6 +13,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -51,6 +53,12 @@ class PlacesRepositoryTest {
         override suspend fun placeAt(point: GeoPoint): Place? = null
     }
 
+    private fun TestScope.newRepo(
+        primary: PlacesProvider,
+        fallback: PlacesProvider?,
+        isHidden: (Place) -> Boolean = { false }
+    ) = PlacesRepository(primary, fallback, isHidden, StandardTestDispatcher(testScheduler))
+
     private fun suggestion(id: String) = Suggestion(id, id, null, null, null)
 
     @Test
@@ -61,7 +69,7 @@ class PlacesRepositoryTest {
             place("a-0", "A 0 again", 12.02) +
             place("b-cafe", "Cafe X", 12.0005 + 0.00027)
         val provider = FakeProvider("osm", onNearby = { if (it == "a") a else b })
-        val repo = PlacesRepository(provider, null)
+        val repo = newRepo(provider, null)
 
         val emissions = repo.nearby(center, 1000, setOf("a", "b")).toList()
 
@@ -78,7 +86,7 @@ class PlacesRepositoryTest {
     @Test
     fun distanceIsComputedFromCenter() = runTest {
         val provider = FakeProvider("osm", onNearby = { listOf(place("n", "North", 12.0 + 1000.0 / 111_320.0)) })
-        val result = PlacesRepository(provider, null).nearby(center, 2000, setOf("x")).toList().last()
+        val result = newRepo(provider, null).nearby(center, 2000, setOf("x")).toList().last()
         assertTrue(result.single().distanceMeters in 990..1010)
     }
 
@@ -94,7 +102,7 @@ class PlacesRepositoryTest {
             onNearby = { listOf(place("o1", "Osm", 12.001)) },
             onSuggest = { listOf(suggestion("s1")) }
         )
-        val repo = PlacesRepository(primary, fallback)
+        val repo = newRepo(primary, fallback)
         assertEquals("o1", repo.nearby(center, 1000, setOf("x")).toList().last().single().id)
         assertEquals("s1", repo.suggest("q", null).single().id)
     }
@@ -111,7 +119,7 @@ class PlacesRepositoryTest {
             onNearby = { listOf(place("o1", "Osm", 12.001)) },
             onSuggest = { listOf(suggestion("s1")) }
         )
-        val repo = PlacesRepository(primary, fallback)
+        val repo = newRepo(primary, fallback)
         assertEquals("o1", repo.nearby(center, 1000, setOf("x")).toList().last().single().id)
         assertEquals("s1", repo.suggest("q", null).single().id)
     }
@@ -124,7 +132,7 @@ class PlacesRepositoryTest {
             onSuggest = { throw PlacesException(PlacesException.Kind.OFFLINE) }
         )
         val fallback = FakeProvider("osm", onNearby = { listOf(place("o1", "Osm", 12.001)) })
-        val repo = PlacesRepository(primary, fallback)
+        val repo = newRepo(primary, fallback)
         try {
             repo.nearby(center, 1000, setOf("x")).toList()
             fail("expected exception")
@@ -146,7 +154,7 @@ class PlacesRepositoryTest {
             if (it == "bad") throw PlacesException(PlacesException.Kind.UNAVAILABLE)
             listOf(place("g1", "Good", 12.001))
         })
-        val emissions = PlacesRepository(provider, null).nearby(center, 1000, setOf("bad", "good")).toList()
+        val emissions = newRepo(provider, null).nearby(center, 1000, setOf("bad", "good")).toList()
         assertEquals(listOf("g1"), emissions.last().map { it.id })
     }
 
@@ -162,7 +170,7 @@ class PlacesRepositoryTest {
                 cancelled = true
             }
         })
-        val job = launch { PlacesRepository(provider, null).nearby(center, 1000, setOf("x")).toList() }
+        val job = launch { newRepo(provider, null).nearby(center, 1000, setOf("x")).toList() }
         runCurrent()
         assertTrue(started.isCompleted)
         job.cancel()
@@ -176,11 +184,11 @@ class PlacesRepositoryTest {
         val provider = FakeProvider("osm", onNearby = {
             listOf(place("h", "Hidden", 12.001), place("v", "Visible", 12.002))
         })
-        val repo = PlacesRepository(provider, null, isHidden = { it.id == "h" })
+        val repo = newRepo(provider, null, isHidden = { it.id == "h" })
         assertEquals(listOf("v"), repo.nearby(center, 1000, setOf("x")).toList().last().map { it.id })
     }
 
-    private suspend fun maxInFlight(providerId: String): Int {
+    private suspend fun TestScope.maxInFlight(providerId: String): Int {
         var current = 0
         var max = 0
         val provider = FakeProvider(providerId, onNearby = {
@@ -193,8 +201,57 @@ class PlacesRepositoryTest {
             }
             listOf(place("p-$it", "P $it", 12.001))
         })
-        PlacesRepository(provider, null).nearby(center, 1000, (1..7).map { "c$it" }.toSet()).toList()
+        newRepo(provider, null).nearby(center, 1000, (1..7).map { "c$it" }.toSet()).toList()
         return max
+    }
+
+    @Test
+    fun fallbackConcurrencyIsBoundedToTwoUnderOlaPrimary() = runTest {
+        var current = 0
+        var max = 0
+        val primary = FakeProvider("ola", onNearby = { throw PlacesException(PlacesException.Kind.UNAVAILABLE) })
+        val fallback = FakeProvider("osm", onNearby = {
+            current++
+            max = maxOf(max, current)
+            try {
+                delay(100)
+            } finally {
+                current--
+            }
+            listOf(place("p-$it", "P $it", 12.001))
+        })
+        newRepo(primary, fallback).nearby(center, 1000, (1..7).map { "c$it" }.toSet()).toList()
+        assertEquals(2, max)
+    }
+
+    @Test
+    fun nearerDuplicateWins() = runTest {
+        // "far" arrives first, "near" later; same name, ~30 m apart.
+        val provider = FakeProvider("osm", onNearby = {
+            if (it == "far") {
+                listOf(place("far-id", "Same Cafe", 12.0010 + 0.00027))
+            } else {
+                delay(100)
+                listOf(place("near-id", "Same Cafe", 12.0010))
+            }
+        })
+        val last = newRepo(provider, null).nearby(center, 1000, linkedSetOf("far", "near")).toList().last()
+        assertEquals(listOf("near-id"), last.map { it.id })
+    }
+
+    @Test
+    fun finalEmissionContainsFullMergedSet() = runTest {
+        val provider = FakeProvider("osm", onNearby = { cat ->
+            (0 until 10).map {
+                place("$cat-$it", "$cat $it", 12.0 + (it + 1) * 0.0005 + if (cat == "b") 0.0002 else 0.0)
+            }
+        })
+        val emissions = newRepo(provider, null).nearby(center, 1000, linkedSetOf("a", "b", "c")).toList()
+        assertEquals(3, emissions.size)
+        val last = emissions.last()
+        assertEquals(30, last.size)
+        assertEquals(last.sortedBy { it.distanceMeters }, last)
+        assertEquals(30, last.map { it.id }.toSet().size)
     }
 
     @Test
