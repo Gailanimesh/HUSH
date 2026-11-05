@@ -3,7 +3,7 @@ package com.silentzone.data.places
 import com.silentzone.data.model.CategoryRule
 import com.silentzone.data.repository.CategoryRuleRepository
 
-/** Finds quiet-place candidates around the user and supplies per-category defaults. */
+/** Supplies the settings a new place starts with for its kind, and the kinds Nearby searches for. */
 class SmartCategoryManager(
     private val categoryRuleRepository: CategoryRuleRepository
 ) {

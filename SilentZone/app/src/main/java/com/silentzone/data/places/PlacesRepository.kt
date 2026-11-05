@@ -76,8 +76,11 @@ class PlacesRepository(
      * misses landmarks Photon finds). Ola answers in well under a second and Photon takes several,
      * so whichever answers first is shown at once, then the merged list when the other answers.
      * Either one failing still leaves the other's answers; when both fail, Ola's failure is thrown.
+     *
+     * [near] biases each provider's search; [rankFrom] is the point the merged list is sorted
+     * from. Without one (nothing chosen or located yet) the list keeps the providers' order.
      */
-    fun suggestions(query: String, near: GeoPoint?): Flow<List<Suggestion>> {
+    fun suggestions(query: String, near: GeoPoint?, rankFrom: GeoPoint? = near): Flow<List<Suggestion>> {
         val backup = fallback
         if (!usingOla || backup == null) return flow { emit(withFallback { it.suggest(query, near) }) }
         return channelFlow {
@@ -88,13 +91,13 @@ class PlacesRepository(
                 backupCall.onAwait { false }
             }
             val first = (if (primaryFirst) primaryCall else backupCall).await()
-            first.onSuccess { send(mergeSuggestions(it, near)) }
+            first.onSuccess { send(mergeSuggestions(it, rankFrom)) }
             val second = (if (primaryFirst) backupCall else primaryCall).await()
             when {
                 // Ola's list goes first so its copy of a venue both found is the one kept.
                 first.isSuccess && second.isSuccess ->
-                    send(mergeSuggestions(primaryCall.await().getOrThrow() + backupCall.await().getOrThrow(), near))
-                second.isSuccess -> send(mergeSuggestions(second.getOrThrow(), near))
+                    send(mergeSuggestions(primaryCall.await().getOrThrow() + backupCall.await().getOrThrow(), rankFrom))
+                second.isSuccess -> send(mergeSuggestions(second.getOrThrow(), rankFrom))
                 first.isFailure -> throw primaryCall.await().exceptionOrNull()!!
                 // The first side answered and the second failed: its list stands.
             }
@@ -102,7 +105,8 @@ class PlacesRepository(
     }
 
     /** The full list [suggestions] ends with. */
-    suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> = suggestions(query, near).last()
+    suspend fun suggest(query: String, near: GeoPoint?, rankFrom: GeoPoint? = near): List<Suggestion> =
+        suggestions(query, near, rankFrom).last()
 
     suspend fun resolve(s: Suggestion): Place? = withFallback { it.resolve(s) }
 
@@ -131,10 +135,10 @@ class PlacesRepository(
 
     /**
      * Drops later copies of a venue (so Ola's record wins over Photon's) unless only the later
-     * copy has coordinates, then sorts by distance from [near]; suggestions without coordinates
-     * follow in provider order.
+     * copy has coordinates, then sorts by distance from [rankFrom]; suggestions without coordinates
+     * follow in provider order. With no [rankFrom], all of them keep provider order.
      */
-    private fun mergeSuggestions(all: List<Suggestion>, near: GeoPoint?): List<Suggestion> {
+    private fun mergeSuggestions(all: List<Suggestion>, rankFrom: GeoPoint?): List<Suggestion> {
         val unique = ArrayList<Suggestion>(all.size)
         for (s in all) {
             val copy = unique.indexOfFirst { PlaceText.sameVenue(it, s) }
@@ -146,7 +150,7 @@ class PlacesRepository(
         val distances = unique.map { s ->
             val lat = s.latitude
             val lng = s.longitude
-            if (near == null || lat == null || lng == null) null else metersBetween(near.latitude, near.longitude, lat, lng)
+            if (rankFrom == null || lat == null || lng == null) null else metersBetween(rankFrom.latitude, rankFrom.longitude, lat, lng)
         }
         val located = unique.indices.filter { distances[it] != null }.sortedBy { distances[it] }
         val unlocated = unique.indices.filter { distances[it] == null }
@@ -209,7 +213,7 @@ class PlacesRepository(
         private const val MAX_RESULTS = 60
         private const val MAX_SUGGESTIONS = 8
         private const val DEDUPE_METERS = 40f
-        private const val USER_AGENT = "Hush/1.1 (Android; +https://github.com/Gailanimesh/personal-projects)"
+        private val USER_AGENT = "Hush/${BuildConfig.VERSION_NAME} (Android; +${BuildConfig.CONTACT_URL})"
 
         fun create(context: Context): PlacesRepository {
             val appContext = context.applicationContext
@@ -218,7 +222,8 @@ class PlacesRepository(
                 olaHttp = UrlConnectionHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000, userAgent = USER_AGENT),
                 // Overpass may take most of its 55 s query timeout before answering.
                 overpassHttp = UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 60_000, userAgent = USER_AGENT),
-                // Ola's limits: under Ola every suggestion waits for Photon as well.
+                // Short like Ola's: without a key every suggestion and pin lookup waits on Photon alone,
+                // and a Nearby search moves on to Overpass only once Photon gives up.
                 photonHttp = UrlConnectionHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000, userAgent = USER_AGENT)
             )
             return PlacesRepository(

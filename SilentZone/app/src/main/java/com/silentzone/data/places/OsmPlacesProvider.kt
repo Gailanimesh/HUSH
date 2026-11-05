@@ -25,7 +25,9 @@ import org.json.JSONObject
  * Photon again). Failures are not kept: the next call asks again.
  *
  * Overpass and Photon get separate clients: Overpass needs a long read timeout, which a slow
- * Photon must not get, since under Ola every suggestion waits for Photon as well.
+ * Photon must not get. Without an Ola key, suggestions and pin lookups wait on Photon alone, and
+ * [nearby] only asks Overpass once Photon has given up; under Ola, the merged suggestion list
+ * waits for Photon too.
  */
 class OsmPlacesProvider(
     private val overpassHttp: HttpClient,

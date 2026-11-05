@@ -6,4 +6,6 @@
     </issue>
     <!-- Dependency upgrades are planned separately; they need compileSdk 36. -->
     <issue id="GradleDependency" severity="informational" />
+    <!-- Timber comes in with MapLibre and brings this check along; the app logs with Log and doesn't use Timber. -->
+    <issue id="LogNotTimber" severity="ignore" />
 </lint>

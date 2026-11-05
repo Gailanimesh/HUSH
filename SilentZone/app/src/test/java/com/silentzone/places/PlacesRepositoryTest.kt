@@ -47,12 +47,14 @@ class PlacesRepositoryTest {
         val onSuggest: suspend (String) -> List<Suggestion> = { emptyList() }
     ) : PlacesProvider {
         var calls = 0
+        val suggestNear = mutableListOf<GeoPoint?>()
         override suspend fun nearby(center: GeoPoint, radiusMeters: Int, category: String): List<Place> {
             calls++
             return onNearby(category)
         }
         override suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
             calls++
+            suggestNear += near
             return onSuggest(query)
         }
         override suspend fun resolve(suggestion: Suggestion): Place? = null
@@ -71,8 +73,10 @@ class PlacesRepositoryTest {
     fun nearbyEmitsAfterEachCategoryAndEndsSortedCappedDeduped() = runTest {
         val a = (0 until 40).map { place("a-$it", "A $it", 12.0 + (it + 1) * 0.0003) } +
             place("a-cafe", "Cafe X", 12.0005)
+        // a-0 again, ~22 m out (the first copy is ~33 m out): both inside the cap, and under a name
+        // unlike "A 0", so only the id dedupe can merge them.
         val b = (0 until 40).map { place("b-$it", "B $it", 12.0 + (it + 1) * 0.0003 + 0.0001) } +
-            place("a-0", "A 0 again", 12.02) +
+            place("a-0", "Zed Lounge", 12.0002) +
             place("b-cafe", "Cafe X", 12.0005 + 0.00027)
         val provider = FakeProvider("osm", onNearby = { if (it == "a") a else b })
         val repo = newRepo(provider, null)
@@ -83,6 +87,7 @@ class PlacesRepositoryTest {
         val last = emissions.last()
         assertEquals(60, last.size)
         assertEquals(last.size, last.map { it.id }.toSet().size)
+        assertEquals("Zed Lounge", last.single { it.id == "a-0" }.name) // one row for a-0: the nearer copy
         assertEquals(last.sortedBy { it.distanceMeters }, last)
         assertTrue(last.count { it.name == "Cafe X" } <= 1)
         // Cafe X sits ~55 m from the centre, so it must survive the cap.
@@ -372,6 +377,38 @@ class PlacesRepositoryTest {
     }
 
     @Test
+    fun withoutARankingPointSuggestionsKeepProviderOrder() = runTest {
+        // A picker that knows no location ranks nothing: Ola's list as Ola gave it, then Photon's,
+        // deduped and capped as usual, although Photon's lie nearer the point the providers were asked about.
+        val ola = listOf(
+            located("ola:far", "Far Temple", 9.0),
+            Suggestion("ola:basilica", "St. Mary's Basilica", null, null, null),
+            located("ola:bakery", "Corner Bakery", 3.0),
+            located("ola:near", "Near Cafe", 0.6)
+        )
+        val photon = listOf(
+            located("osm:p1", "Place 1", 0.1),
+            // Photon's copy of Ola's bakery, ~5 m away: Ola's copy is kept.
+            Suggestion("osm:bakery", "Corner Bakery", null, kmNorth(3.0) + 0.00005, 77.0),
+            // Placed where Ola's copy is not: it takes that copy's slot.
+            located("osm:basilica", "St. Mary's Basilica", 1.8)
+        ) + (2..5).map { located("osm:p$it", "Place $it", it * 0.1) }
+        val olaSide = FakeProvider("ola", onSuggest = { delay(300); ola })
+        val photonSide = FakeProvider("osm", onSuggest = { delay(3_000); photon })
+        val repo = newRepo(olaSide, photonSide)
+        val merged = listOf("ola:far", "osm:basilica", "ola:bakery", "ola:near", "osm:p1", "osm:p2", "osm:p3", "osm:p4")
+
+        assertEquals(
+            listOf(300L to listOf("ola:far", "ola:basilica", "ola:bakery", "ola:near"), 3_000L to merged),
+            timedIds(repo.suggestions("q", center, rankFrom = null))
+        )
+        assertEquals(merged, repo.suggest("q", center, rankFrom = null).map { it.id })
+        // Ranking aside, both providers are still asked near the given point.
+        assertEquals(listOf(center, center), olaSide.suggestNear)
+        assertEquals(listOf(center, center), photonSide.suggestNear)
+    }
+
+    @Test
     fun suggestionsWithoutOlaEmitOnce() = runTest {
         // One provider's list as it came, neither re-sorted nor capped, as suggest() returns it.
         val list = (1..10).map { located("osm:$it", "Place $it", 10.0 - it) }
@@ -537,9 +574,9 @@ class PlacesRepositoryTest {
 
     @Test
     fun concurrencyIsBounded() = runTest {
-        val ola = maxInFlight("ola")
-        val osm = maxInFlight("osm")
-        assertTrue("ola max=$ola", ola in 2..3)
-        assertEquals("osm max", 2, osm)
+        // In virtual time every category starts at t = 0 and the first ones to get a permit are all
+        // inside their delay before any finishes, so the bound is reached exactly.
+        assertEquals("ola max", 3, maxInFlight("ola"))
+        assertEquals("osm max", 2, maxInFlight("osm"))
     }
 }

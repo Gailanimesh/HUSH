@@ -43,6 +43,7 @@ class LocationPickerStateTest {
     /** Records every call with the virtual time it was made; delays finish even if the caller moved on. */
     private class FakeProvider(override val id: String = "osm", private val now: () -> Long) : PlacesProvider {
         val suggestCalls = mutableListOf<Pair<String, Long>>()
+        val suggestNear = mutableListOf<GeoPoint?>()
         val placeAtCalls = mutableListOf<Pair<GeoPoint, Long>>()
         var suggestDelay: (String) -> Long = { 0L }
         var suggestResult: (String) -> List<Suggestion> = { listOf(Suggestion("id-$it", it, "Area of $it", 12.95, 77.6)) }
@@ -56,6 +57,7 @@ class LocationPickerStateTest {
 
         override suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
             suggestCalls += query to now()
+            suggestNear += near
             settle(suggestDelay(query))
             if (suggestFails(query)) throw PlacesException(PlacesException.Kind.UNAVAILABLE)
             return suggestResult(query)
@@ -170,7 +172,8 @@ class LocationPickerStateTest {
 
     /**
      * Ola answers 300 ms after it is asked and Photon 3 s after, each with one suggestion named
-     * after the query. Photon's is the nearer of the two to the camera (the country view).
+     * after the query. Photon's is the nearer of the two to the country view and to [pointA], so
+     * a merged list ranked from either puts it first; unranked, Ola's comes first.
      */
     private fun TestScope.olaAndPhoton(): Pair<FakeProvider, FakeProvider> {
         val ola = fake("ola")
@@ -198,7 +201,7 @@ class LocationPickerStateTest {
 
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+        assertEquals(listOf("ola:st mary", "osm:st mary"), state.suggestions.map { it.id })
 
         advanceUntilIdle()
         assertEquals(listOf("st mary" to 300L), ola.suggestCalls)
@@ -226,7 +229,7 @@ class LocationPickerStateTest {
         assertEquals(listOf("ola:st mary"), state.suggestions.map { it.id })
 
         advanceUntilIdle()
-        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+        assertEquals(listOf("ola:st mary", "osm:st mary"), state.suggestions.map { it.id })
         assertEquals(listOf("st m" to 300L, "st mary" to 3_300L), photon.suggestCalls)
     }
 
@@ -239,11 +242,43 @@ class LocationPickerStateTest {
 
         state.onQueryChange("st mary")
         advanceUntilIdle()
-        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+        assertEquals(listOf("ola:st mary", "osm:st mary"), state.suggestions.map { it.id })
 
         state.onQueryChange("st marx")
         advanceUntilIdle()
         assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun withoutALocationSuggestionsAreNotRankedFromTheCountryView() = runTest {
+        val (ola, photon) = olaAndPhoton()
+        val state = newState(ola, fallback = photon, initial = null)
+
+        // Ranked from the country view, Photon's would come first; with no place known, providers' order.
+        state.onQueryChange("st mary")
+        advanceUntilIdle()
+        assertEquals(listOf("ola:st mary", "osm:st mary"), state.suggestions.map { it.id })
+        // The providers are still asked near the camera.
+        assertEquals(listOf<GeoPoint?>(india), ola.suggestNear)
+        assertEquals(listOf<GeoPoint?>(india), photon.suggestNear)
+
+        // Once the pin is placed, the camera ranks the list.
+        state.onCameraIdle(pointA)
+        state.onQueryChange("st marys")
+        advanceUntilIdle()
+        assertEquals(listOf("osm:st marys", "ola:st marys"), state.suggestions.map { it.id })
+        assertEquals(listOf<GeoPoint?>(india, pointA), ola.suggestNear)
+    }
+
+    @Test
+    fun atARealPlaceSuggestionsAreRankedFromTheCamera() = runTest {
+        val (ola, photon) = olaAndPhoton()
+        val state = newState(ola, fallback = photon, initial = pointA, initialName = "Office")
+
+        state.onQueryChange("st mary")
+        advanceUntilIdle()
+        assertEquals(listOf("osm:st mary", "ola:st mary"), state.suggestions.map { it.id })
+        assertEquals(listOf<GeoPoint?>(pointA), ola.suggestNear)
     }
 
     @Test

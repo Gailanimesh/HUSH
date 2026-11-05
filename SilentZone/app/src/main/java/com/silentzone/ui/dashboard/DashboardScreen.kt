@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
+import com.silentzone.data.places.GeoPoint
 import com.silentzone.data.places.Place
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.sound.ZoneSoundMode
@@ -79,7 +80,6 @@ import com.silentzone.ui.components.RouteGlyph
 import com.silentzone.ui.components.RowDivider
 import com.silentzone.ui.components.SoundGlyph
 import com.silentzone.ui.components.glyphModeFor
-import com.silentzone.data.places.GeoPoint
 import com.silentzone.ui.map.LocationPicker
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.permission.SetupStep

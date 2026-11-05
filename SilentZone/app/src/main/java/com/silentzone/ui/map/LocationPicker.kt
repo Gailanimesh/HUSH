@@ -219,6 +219,7 @@ private fun PickerContent(
                         MapButton(
                             icon = Icons.Filled.Satellite,
                             label = "Satellite view",
+                            toggleState = if (satellite) "On" else "Off",
                             tint = if (satellite) accent else MaterialTheme.colorScheme.onSurface,
                             busy = false,
                             accent = accent,
@@ -406,6 +407,8 @@ private fun MapButton(
     tint: Color,
     busy: Boolean,
     accent: Color,
+    /** "On" or "Off" for a button that toggles something; read out after the label. */
+    toggleState: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -416,7 +419,10 @@ private fun MapButton(
         shadowElevation = 4.dp,
         modifier = Modifier
             .size(48.dp)
-            .semantics { contentDescription = label }
+            .semantics {
+                contentDescription = label
+                if (toggleState != null) stateDescription = toggleState
+            }
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (busy) {

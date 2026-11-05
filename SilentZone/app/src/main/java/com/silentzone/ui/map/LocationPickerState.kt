@@ -104,9 +104,12 @@ class LocationPickerState(
         suggestJob = scope.launch {
             delay(SUGGEST_DEBOUNCE_MS)
             // The faster provider's answer shows at once; the merged list replaces it when the other answers.
+            // The camera biases the search, but only ranks it once a place is known: until then it
+            // sits on the country view, and ranking from there would sort by distance from central India.
+            val rankFrom = if (center != null) camera else null
             var answered = false
             val outcome = attempt {
-                repo.suggestions(q, camera).collect { found ->
+                repo.suggestions(q, camera, rankFrom).collect { found ->
                     answered = true
                     if (generation == suggestGeneration) suggestions = found
                 }

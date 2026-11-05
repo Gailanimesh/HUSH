@@ -184,7 +184,7 @@ fun LazyListScope.nearbySection(
                             }
                         }
                     ) {
-                        Text(place.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(place.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             "${place.typeLabel}, ${ProximityPolicy.formatDistance(place.distanceMeters.toFloat())} away",
                             style = MaterialTheme.typography.bodyMedium,
