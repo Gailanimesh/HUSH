@@ -5,6 +5,7 @@ import android.content.Context
 import com.silentzone.alarm.TravelAlarmNotifier
 import com.silentzone.data.db.SilentZoneDatabase
 import com.silentzone.data.places.PlaceDiscoveryService
+import com.silentzone.data.places.PlacesRepository
 import com.silentzone.data.places.SmartCategoryManager
 import com.silentzone.data.repository.CategoryRuleRepository
 import com.silentzone.data.repository.SilenceZoneRepository
@@ -21,6 +22,7 @@ class SilentZoneApp : Application() {
     val geofenceManager by lazy { GeofenceManager(this) }
     val locationHelper by lazy { LocationHelper(this) }
     val placeDiscoveryService by lazy { PlaceDiscoveryService() }
+    val placesRepository by lazy { PlacesRepository.create(this) }
 
     val silenceZoneRepository by lazy {
         SilenceZoneRepository(
