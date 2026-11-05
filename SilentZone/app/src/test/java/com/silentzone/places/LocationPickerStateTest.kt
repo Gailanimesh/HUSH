@@ -1,0 +1,365 @@
+package com.silentzone.places
+
+import com.silentzone.data.places.GeoPoint
+import com.silentzone.data.places.Place
+import com.silentzone.data.places.PlacesException
+import com.silentzone.data.places.PlacesProvider
+import com.silentzone.data.places.PlacesRepository
+import com.silentzone.data.places.Suggestion
+import com.silentzone.ui.map.LocationPickerState
+import com.silentzone.ui.map.PinLookup
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = android.app.Application::class)
+class LocationPickerStateTest {
+
+    private val pointA = GeoPoint(12.9716, 77.5946)
+    private val pointB = GeoPoint(12.9800, 77.6100)
+    private val india = GeoPoint(22.0, 79.0)
+
+    private fun place(name: String, at: GeoPoint, type: String = "Hindu temple", area: String? = "Shivajinagar") =
+        Place(id = "osm:$name", name = name, category = null, typeLabel = type, area = area, latitude = at.latitude, longitude = at.longitude)
+
+    /** Records every call with the virtual time it was made; delays finish even if the caller moved on. */
+    private class FakeProvider(private val now: () -> Long) : PlacesProvider {
+        override val id: String = "osm"
+        val suggestCalls = mutableListOf<Pair<String, Long>>()
+        val placeAtCalls = mutableListOf<Pair<GeoPoint, Long>>()
+        var suggestDelay: (String) -> Long = { 0L }
+        var placeAtDelay: (GeoPoint) -> Long = { 0L }
+        var placeAtResult: (GeoPoint) -> Place? = { null }
+        var placeAtFails = false
+        var resolveResult: (Suggestion) -> Place? = { null }
+
+        override suspend fun nearby(center: GeoPoint, radiusMeters: Int, category: String): List<Place> = emptyList()
+
+        override suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
+            suggestCalls += query to now()
+            settle(suggestDelay(query))
+            return listOf(Suggestion("id-$query", query, "Area of $query", 12.95, 77.6))
+        }
+
+        override suspend fun resolve(suggestion: Suggestion): Place? = resolveResult(suggestion)
+
+        override suspend fun placeAt(point: GeoPoint): Place? {
+            placeAtCalls += point to now()
+            settle(placeAtDelay(point))
+            if (placeAtFails) throw PlacesException(PlacesException.Kind.UNAVAILABLE)
+            return placeAtResult(point)
+        }
+
+        // Like a network read already under way: it completes even after the caller is cancelled.
+        private suspend fun settle(ms: Long) {
+            if (ms > 0) withContext(NonCancellable) { delay(ms) }
+        }
+    }
+
+    private fun TestScope.fake() = FakeProvider { testScheduler.currentTime }
+
+    // The state runs on the test scope itself (not backgroundScope) so advanceUntilIdle drives its
+    // debounces and lookups in virtual time.
+    private fun TestScope.newState(
+        provider: FakeProvider,
+        scope: CoroutineScope = this,
+        initial: GeoPoint? = null,
+        initialName: String = "",
+        initialRadius: Float = 150f,
+        range: ClosedFloatingPointRange<Float> = 100f..1000f
+    ) = LocationPickerState(
+        repo = PlacesRepository(primary = provider, fallback = null, mergeDispatcher = StandardTestDispatcher(testScheduler)),
+        scope = scope,
+        initial = initial,
+        initialName = initialName,
+        initialRadius = initialRadius,
+        radiusRange = range
+    )
+
+    @Test
+    fun suggestionsDebounced300ms() = runTest {
+        val provider = fake()
+        val state = newState(provider)
+
+        state.onQueryChange("te")
+        advanceTimeBy(100)
+        state.onQueryChange("tem")
+        advanceTimeBy(100)
+        state.onQueryChange("temp") // t = 200
+        advanceTimeBy(299)
+        runCurrent()
+        assertEquals(emptyList<Pair<String, Long>>(), provider.suggestCalls)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("temp" to 500L), provider.suggestCalls)
+        assertEquals(listOf("temp"), state.suggestions.map { it.primary })
+
+        advanceUntilIdle()
+        assertEquals(1, provider.suggestCalls.size)
+    }
+
+    @Test
+    fun newerQueryCancelsOlder() = runTest {
+        val provider = fake()
+        provider.suggestDelay = { if (it == "church") 1_000L else 50L }
+        val state = newState(provider)
+
+        state.onQueryChange("church")
+        advanceTimeBy(400) // first lookup started at 300 and is still running
+        runCurrent()
+        state.onQueryChange("church street")
+        advanceUntilIdle() // second finishes at 750, first would finish at 1300
+
+        assertEquals(listOf("church", "church street"), provider.suggestCalls.map { it.first })
+        assertEquals(listOf("church street"), state.suggestions.map { it.primary })
+        assertEquals("church street", state.query)
+    }
+
+    @Test
+    fun blankOrShortQueryClearsSuggestions() = runTest {
+        val provider = fake()
+        val state = newState(provider)
+
+        state.onQueryChange("")
+        advanceUntilIdle()
+        assertTrue(state.suggestions.isEmpty())
+        state.onQueryChange("a")
+        advanceUntilIdle()
+        assertTrue(state.suggestions.isEmpty())
+        assertEquals(0, provider.suggestCalls.size)
+
+        // A pending lookup is dropped when the query becomes too short.
+        state.onQueryChange("temple")
+        advanceTimeBy(100)
+        state.onQueryChange("t")
+        advanceUntilIdle()
+        assertTrue(state.suggestions.isEmpty())
+        assertEquals(0, provider.suggestCalls.size)
+
+        // Results already shown are cleared.
+        state.onQueryChange("temple")
+        advanceUntilIdle()
+        assertEquals(1, state.suggestions.size)
+        state.onQueryChange("  ")
+        assertTrue(state.suggestions.isEmpty())
+        advanceUntilIdle()
+        assertEquals(1, provider.suggestCalls.size)
+    }
+
+    @Test
+    fun reverseLookupDebounced400ms() = runTest {
+        val provider = fake()
+        val state = newState(provider)
+
+        state.onCameraIdle(pointA)
+        advanceTimeBy(100)
+        state.onCameraIdle(pointB) // t = 100
+        advanceTimeBy(399)
+        runCurrent()
+        assertEquals(0, provider.placeAtCalls.size)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(pointB to 500L), provider.placeAtCalls)
+        advanceUntilIdle()
+        assertEquals(1, provider.placeAtCalls.size)
+        assertEquals(pointB, state.center)
+    }
+
+    @Test
+    fun staleReverseLookupIsDropped() = runTest {
+        val provider = fake()
+        provider.placeAtDelay = { if (it == pointA) 1_000L else 0L }
+        provider.placeAtResult = { if (it == pointA) place("Temple A", pointA) else place("Library B", pointB, "Library", "Indiranagar") }
+        val state = newState(provider)
+
+        state.onCameraIdle(pointA)
+        advanceTimeBy(500) // lookup for A started at 400, finishes at 1400
+        runCurrent()
+        assertEquals(PinLookup.Finding, state.lookup)
+        state.onCameraIdle(pointB)
+        advanceUntilIdle()
+
+        assertEquals(listOf(pointA, pointB), provider.placeAtCalls.map { it.first })
+        assertEquals("Library B", state.chosenName)
+        assertEquals("Library in Indiranagar", state.typeAndArea)
+        assertEquals(pointB, state.center)
+        assertEquals(PinLookup.Idle, state.lookup)
+    }
+
+    @Test
+    fun poiTapAppliesNameImmediately() = runTest {
+        val provider = fake()
+        val poi = GeoPoint(13.0098, 77.5511)
+        provider.placeAtDelay = { 500L }
+        provider.placeAtResult = { place("Sri Radha Krishna Temple", it, "Hindu temple", "Rajajinagar") }
+        val state = newState(provider)
+        val fitsBefore = state.fitRequest
+
+        state.onPoiTap("ISKCON", poi)
+        assertEquals("ISKCON", state.chosenName)
+        assertEquals(poi, state.center)
+        assertTrue(state.canConfirm)
+        assertTrue(state.fitRequest > fitsBefore)
+
+        runCurrent()
+        assertEquals(1, provider.placeAtCalls.size)
+        assertEquals("ISKCON", state.chosenName)
+        assertNull(state.typeAndArea)
+
+        advanceUntilIdle()
+        assertEquals("ISKCON", state.chosenName)
+        assertEquals("Hindu temple in Rajajinagar", state.typeAndArea)
+
+        // The camera settling on the tapped point is not a new pin position.
+        state.onCameraIdle(poi)
+        advanceUntilIdle()
+        assertEquals(1, provider.placeAtCalls.size)
+        assertEquals("ISKCON", state.chosenName)
+    }
+
+    @Test
+    fun cannotConfirmWithoutALocation() = runTest {
+        val provider = fake()
+        val state = newState(provider, initial = null)
+        assertFalse(state.canConfirm)
+        assertNull(state.center)
+        assertEquals(india, state.camera)
+
+        // The map settling on the country view when it opens is not a choice.
+        state.onCameraIdle(india)
+        advanceUntilIdle()
+        assertFalse(state.canConfirm)
+
+        state.onCameraIdle(pointA)
+        assertTrue(state.canConfirm)
+
+        val other = newState(provider, initial = null)
+        assertFalse(other.canConfirm)
+        other.onMyLocation(pointB)
+        assertTrue(other.canConfirm)
+        assertEquals(pointB, other.center)
+        advanceUntilIdle()
+
+        val editing = newState(provider, initial = pointA, initialName = "Office")
+        assertTrue(editing.canConfirm)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun radiusClampedToRange() = runTest {
+        val provider = fake()
+        val zone = newState(provider, initialRadius = 50f, range = 100f..1000f)
+        assertEquals(100f, zone.radius)
+        zone.onRadiusChange(5_000f)
+        assertEquals(1000f, zone.radius)
+        zone.onRadiusChange(250f)
+        assertEquals(250f, zone.radius)
+
+        val trip = newState(provider, initialRadius = 4_000f, range = 200f..3000f)
+        assertEquals(3000f, trip.radius)
+        trip.onRadiusChange(150f)
+        assertEquals(200f, trip.radius)
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun radiusFitIsDebounced() = runTest {
+        val provider = fake()
+        val state = newState(provider)
+        val start = state.fitRequest
+
+        state.onRadiusChange(200f)
+        advanceTimeBy(100)
+        state.onRadiusChange(300f)
+        advanceTimeBy(100)
+        state.onRadiusChange(400f) // t = 200
+        advanceTimeBy(249)
+        runCurrent()
+        assertEquals(start, state.fitRequest)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(start + 1, state.fitRequest)
+        advanceUntilIdle()
+        assertEquals(start + 1, state.fitRequest)
+    }
+
+    @Test
+    fun choosingASuggestionPlacesThePinAndClearsTheSearch() = runTest {
+        val provider = fake()
+        val target = GeoPoint(12.9719, 77.5937)
+        provider.resolveResult = { place("St. Mary's Basilica", target, "Church", "Shivajinagar") }
+        val state = newState(provider)
+
+        state.onQueryChange("st mary")
+        advanceUntilIdle()
+        val chosen = Suggestion("s1", "St. Mary's Basilica", "Shivajinagar", target.latitude, target.longitude)
+        val fitsBefore = state.fitRequest
+        state.onSuggestionChosen(chosen)
+
+        assertEquals(target, state.center)
+        assertEquals(target, state.camera)
+        assertEquals("St. Mary's Basilica", state.chosenName)
+        assertEquals("", state.query)
+        assertTrue(state.suggestions.isEmpty())
+        assertTrue(state.fitRequest > fitsBefore)
+
+        advanceUntilIdle()
+        assertEquals("Church in Shivajinagar", state.typeAndArea)
+        assertEquals(0, provider.placeAtCalls.size)
+    }
+
+    @Test
+    fun emptyOrFailedLookupNeverBlocksConfirming() = runTest {
+        val provider = fake()
+        val state = newState(provider)
+
+        state.onCameraIdle(pointA)
+        advanceUntilIdle()
+        assertEquals("", state.chosenName) // shown as "Unnamed spot"
+        assertNull(state.typeAndArea)
+        assertEquals(PinLookup.Idle, state.lookup)
+        assertTrue(state.canConfirm)
+
+        provider.placeAtFails = true
+        state.onCameraIdle(pointB)
+        advanceUntilIdle()
+        assertEquals(PinLookup.Failed, state.lookup)
+        assertTrue(state.canConfirm)
+        assertEquals(pointB, state.center)
+    }
+
+    @Test
+    fun movingFarFromANamedPlaceTakesTheNewName() = runTest {
+        val provider = fake()
+        provider.placeAtResult = { place("Cubbon Park", it, "Park", "Ambedkar Veedhi") }
+        val state = newState(provider, initial = pointA, initialName = "Office")
+        advanceUntilIdle()
+        // The saved name is kept at its own point; the lookup only adds type and area.
+        assertEquals("Office", state.chosenName)
+        assertEquals("Park in Ambedkar Veedhi", state.typeAndArea)
+
+        state.onCameraIdle(pointB) // ~1.8 km away
+        advanceUntilIdle()
+        assertEquals("Cubbon Park", state.chosenName)
+    }
+}

@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -26,6 +28,7 @@ import com.silentzone.ui.theme.Hush
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
@@ -53,6 +56,8 @@ private val POI_LAYERS = arrayOf("poi_r1", "poi_r7", "poi_r20", "poi_transit")
  * MapLibre vector map. [camera]/[zoom] move the map only when they differ from what the map last
  * reported through [onCameraIdle], so the user's own panning is never fought. The radius circle is
  * centred on the map centre. [darkOverrides] recolours the free light style for dark mode.
+ * Each new [fitRequest] above 0 animates the camera so the whole radius circle fits with 48 dp
+ * padding, centred on the map centre (or on the target of a camera move still under way).
  */
 @Composable
 fun HushMap(
@@ -65,7 +70,8 @@ fun HushMap(
     onCameraIdle: (GeoPoint) -> Unit,
     onPoiTap: (name: String, point: GeoPoint) -> Unit,
     modifier: Modifier = Modifier,
-    darkOverrides: Boolean = false
+    darkOverrides: Boolean = false,
+    fitRequest: Int = 0
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -73,6 +79,10 @@ fun HushMap(
         MapLibre.getInstance(context)
         MapView(context)
     }
+    val fitPaddingPx = with(LocalDensity.current) { FIT_PADDING.roundToPx() }
+    // Target of a camera move this map started that has not come to rest yet. A second animation
+    // started in the same frame (zoom, fit) would otherwise cancel the move and stay where it began.
+    val pendingMove = remember { PendingMove() }
 
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleVersion by remember { mutableIntStateOf(0) }
@@ -131,6 +141,7 @@ fun HushMap(
             }
         }
         val idleListener = MapLibreMap.OnCameraIdleListener {
+            pendingMove.target = null
             val m = mapRef ?: return@OnCameraIdleListener
             val t = m.cameraPosition.target ?: return@OnCameraIdleListener
             val p = GeoPoint(t.latitude, t.longitude)
@@ -195,6 +206,7 @@ fun HushMap(
         val m = map ?: return@LaunchedEffect
         val t = m.cameraPosition.target
         if (!shouldMoveCamera(t?.latitude, t?.longitude, camera)) return@LaunchedEffect
+        pendingMove.target = camera
         m.animateCamera(CameraUpdateFactory.newLatLng(LatLng(camera.latitude, camera.longitude)))
     }
 
@@ -202,7 +214,32 @@ fun HushMap(
     LaunchedEffect(map, zoom) {
         val m = map ?: return@LaunchedEffect
         if (!shouldApplyZoom(m.cameraPosition.zoom, zoom)) return@LaunchedEffect
-        m.animateCamera(CameraUpdateFactory.zoomTo(zoom))
+        val target = pendingMove.target
+        m.animateCamera(
+            if (target != null) {
+                CameraUpdateFactory.newLatLngZoom(LatLng(target.latitude, target.longitude), zoom)
+            } else {
+                CameraUpdateFactory.zoomTo(zoom)
+            }
+        )
+    }
+
+    // Fit the radius circle on request (declared after the camera effect so a move started in the
+    // same frame is already recorded in pendingMove).
+    LaunchedEffect(map, fitRequest) {
+        val m = map ?: return@LaunchedEffect
+        if (fitRequest <= 0) return@LaunchedEffect
+        val radius = latestRadius?.takeIf { it > 0f } ?: return@LaunchedEffect
+        val centre = pendingMove.target
+            ?: m.cameraPosition.target?.let { GeoPoint(it.latitude, it.longitude) }
+            ?: return@LaunchedEffect
+        val b = radiusBounds(centre, radius)
+        val bounds = LatLngBounds.Builder()
+            .include(LatLng(b.north, b.east))
+            .include(LatLng(b.south, b.west))
+            .build()
+        pendingMove.target = centre
+        m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, fitPaddingPx))
     }
 
     // Radius circle, centred on the map centre (kept in sync while moving by moveListener).
@@ -224,6 +261,12 @@ fun HushMap(
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+private val FIT_PADDING = 48.dp
+
+private class PendingMove {
+    var target: GeoPoint? = null
 }
 
 private fun poiOf(f: Feature): Pair<String, GeoPoint>? {
