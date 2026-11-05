@@ -182,7 +182,13 @@ private fun PickerContent(
                         zoom = state.zoom,
                         radiusMeters = state.radius,
                         showUserLocation = true,
-                        onCameraIdle = state::onCameraIdle,
+                        onCameraIdle = { point ->
+                            val before = state.center
+                            state.onCameraIdle(point)
+                            // The user moved the pin themselves, so an old "couldn't get your
+                            // location" note no longer applies.
+                            if (state.center != before) locateFailed = false
+                        },
                         onPoiTap = { name, point ->
                             focusManager.clearFocus()
                             locateFailed = false
@@ -286,9 +292,7 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onClose: (
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             shape = MaterialTheme.shapes.small,
             colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Hush.colors.hairline),
-            modifier = Modifier
-                .weight(1f)
-                .semantics { contentDescription = "Search for a place" }
+            modifier = Modifier.weight(1f)
         )
     }
 }

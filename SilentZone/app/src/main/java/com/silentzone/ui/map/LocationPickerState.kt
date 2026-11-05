@@ -70,9 +70,14 @@ class LocationPickerState(
     var fitRequest by mutableIntStateOf(0)
         private set
 
-    // The point an explicit name (saved name, tapped label, chosen suggestion) belongs to. While the
-    // pin stays near it, lookups only add type and area; once the pin moves away, lookups rename.
-    private var nameAnchor: GeoPoint? = initial?.takeIf { chosenName.isNotEmpty() }
+    // The point the shown name belongs to (null for a name with no point, such as an editor's name
+    // with no saved location). Moving the pin more than NAME_KEPT_WITHIN_METERS from it clears the
+    // name at once, so confirming mid-lookup never pairs an old name with new coordinates.
+    private var namePoint: GeoPoint? = initial?.takeIf { chosenName.isNotEmpty() }
+
+    // True for a saved name, a tapped label or a chosen suggestion: while the pin stays near its
+    // point, lookups only add type and area. Looked-up names are replaced by the next lookup.
+    private var nameIsExplicit: Boolean = namePoint != null
 
     private var suggestJob: Job? = null
     private var reverseJob: Job? = null
@@ -120,7 +125,8 @@ class LocationPickerState(
                 val here = center
                 if (here != null && metersBetween(here, point) < SAME_SPOT_METERS) {
                     chosenName = name
-                    nameAnchor = here
+                    namePoint = here
+                    nameIsExplicit = true
                     typeAndArea = describe(place)
                 } else {
                     choose(point, name, describe(place))
@@ -158,6 +164,8 @@ class LocationPickerState(
         if (clamped == radius) return
         radius = clamped
         fitJob?.cancel()
+        // Before a place is chosen there is no circle worth fitting; the country view stays put.
+        if (center == null) return
         fitJob = scope.launch {
             delay(FIT_DEBOUNCE_MS)
             fitRequest++
@@ -177,7 +185,8 @@ class LocationPickerState(
         center = point
         camera = point
         chosenName = name
-        nameAnchor = point
+        namePoint = point
+        nameIsExplicit = true
         typeAndArea = detail
         fitJob?.cancel()
         fitRequest++
@@ -186,8 +195,12 @@ class LocationPickerState(
     private fun movePin(point: GeoPoint) {
         center = point
         typeAndArea = null
-        val anchor = nameAnchor
-        if (anchor != null && metersBetween(anchor, point) > NAME_KEPT_WITHIN_METERS) nameAnchor = null
+        val owner = namePoint
+        if (owner != null && metersBetween(owner, point) > NAME_KEPT_WITHIN_METERS) {
+            chosenName = ""
+            namePoint = null
+            nameIsExplicit = false
+        }
     }
 
     private fun clearSearch() {
@@ -211,13 +224,18 @@ class LocationPickerState(
             val outcome = attempt { repo.placeAt(point) }
             if (generation != reverseGeneration) return@launch
             val place = outcome.getOrNull()
-            val named = nameAnchor != null
             if (place != null) {
-                if (!named) chosenName = place.name.trim()
+                if (!nameIsExplicit) {
+                    chosenName = place.name.trim()
+                    namePoint = point
+                }
                 typeAndArea = describe(place)
                 lookup = PinLookup.Idle
             } else {
-                if (!named) chosenName = ""
+                if (!nameIsExplicit) {
+                    chosenName = ""
+                    namePoint = null
+                }
                 typeAndArea = null
                 lookup = if (outcome.isFailure) PinLookup.Failed else PinLookup.Idle
             }

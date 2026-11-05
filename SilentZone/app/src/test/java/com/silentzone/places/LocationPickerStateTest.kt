@@ -285,7 +285,7 @@ class LocationPickerStateTest {
     @Test
     fun radiusFitIsDebounced() = runTest {
         val provider = fake()
-        val state = newState(provider)
+        val state = newState(provider, initial = pointA)
         val start = state.fitRequest
 
         state.onRadiusChange(200f)
@@ -351,15 +351,74 @@ class LocationPickerStateTest {
     @Test
     fun movingFarFromANamedPlaceTakesTheNewName() = runTest {
         val provider = fake()
-        provider.placeAtResult = { place("Cubbon Park", it, "Park", "Ambedkar Veedhi") }
+        val pointC = GeoPoint(12.9507, 77.5848) // Lalbagh, ~3 km from B
+        val nudge = GeoPoint(pointB.latitude + 0.00009, pointB.longitude) // ~10 m from B
+        provider.placeAtResult = {
+            if (it == pointC) place("Lalbagh", it, "Garden", "Mavalli") else place("Cubbon Park", it, "Park", "Ambedkar Veedhi")
+        }
         val state = newState(provider, initial = pointA, initialName = "Office")
         advanceUntilIdle()
         // The saved name is kept at its own point; the lookup only adds type and area.
         assertEquals("Office", state.chosenName)
         assertEquals("Park in Ambedkar Veedhi", state.typeAndArea)
 
+        // An explicit name is dropped as soon as the pin moves away, before the lookup answers,
+        // so confirming mid-lookup can't pair "Office" with the new coordinates.
         state.onCameraIdle(pointB) // ~1.8 km away
+        assertEquals("", state.chosenName)
+        assertTrue(state.canConfirm)
         advanceUntilIdle()
         assertEquals("Cubbon Park", state.chosenName)
+
+        // A looked-up name survives a small nudge while the next lookup runs...
+        state.onCameraIdle(nudge)
+        assertEquals("Cubbon Park", state.chosenName)
+        advanceUntilIdle()
+        assertEquals("Cubbon Park", state.chosenName)
+
+        // ...and is dropped at once when the pin moves far.
+        state.onCameraIdle(pointC)
+        assertEquals("", state.chosenName)
+        advanceUntilIdle()
+        assertEquals("Lalbagh", state.chosenName)
+    }
+
+    @Test
+    fun movingFarFromAChosenSuggestionClearsItsNameAtOnce() = runTest {
+        val provider = fake()
+        val iskcon = GeoPoint(13.0098, 77.5511)
+        provider.placeAtDelay = { 1_000L }
+        provider.placeAtResult = { place("Cubbon Park", it, "Park", "Ambedkar Veedhi") }
+        val state = newState(provider)
+
+        state.onSuggestionChosen(Suggestion("s1", "ISKCON", "Rajajinagar", iskcon.latitude, iskcon.longitude))
+        advanceUntilIdle()
+        assertEquals("ISKCON", state.chosenName)
+
+        state.onCameraIdle(pointB) // several km away; the lookup will take 1.4 s
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(PinLookup.Finding, state.lookup)
+        assertEquals("", state.chosenName)
+        advanceUntilIdle()
+        assertEquals("Cubbon Park", state.chosenName)
+    }
+
+    @Test
+    fun radiusChangeBeforeChoosingDoesNotFit() = runTest {
+        val provider = fake()
+        val state = newState(provider, initial = null)
+        val start = state.fitRequest
+
+        state.onRadiusChange(500f)
+        advanceUntilIdle()
+        assertEquals(500f, state.radius)
+        assertEquals(start, state.fitRequest)
+
+        state.onCameraIdle(pointA)
+        advanceUntilIdle()
+        state.onRadiusChange(600f)
+        advanceUntilIdle()
+        assertEquals(start + 1, state.fitRequest)
     }
 }
