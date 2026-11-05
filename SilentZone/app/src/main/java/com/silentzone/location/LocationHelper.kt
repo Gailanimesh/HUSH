@@ -75,6 +75,33 @@ class LocationHelper(private val context: Context) {
         return fallbackLoc ?: getCurrentLocation()
     }
 
+    /**
+     * A fix that is safe to act on without the user watching: freshly measured, or a cached one
+     * no older than [ProximityPolicy.MAX_RECOVERY_FIX_AGE_MS]. Never returns an hours-old location.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun getRecoveryFix(timeoutMs: Long = 8_000L): Location? {
+        if (!hasLocationPermission()) return null
+        fun Location.usable(): Boolean {
+            val age = android.os.SystemClock.elapsedRealtime() - elapsedRealtimeNanos / 1_000_000L
+            return ProximityPolicy.usableForRecovery(hasAccuracy(), accuracy, age)
+        }
+        try {
+            val cts = CancellationTokenSource()
+            val fresh = withTimeoutOrNull(timeoutMs) {
+                fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token).await()
+            }
+            if (fresh == null) cts.cancel()
+            if (fresh?.usable() == true) return fresh
+        } catch (ignored: Exception) {
+        }
+        return try {
+            fusedLocationClient.lastLocation.await()?.takeIf { it.usable() }
+        } catch (ignored: Exception) {
+            null
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun getHardwareLocation(): Location? {
         if (!hasLocationPermission()) return null

@@ -9,9 +9,6 @@ import com.silentzone.data.model.CategoryRule
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.data.model.ZoneTrackingState
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @Database(
     entities = [SilenceZone::class, TravelAlarm::class, CategoryRule::class, com.silentzone.data.model.DeletedPlace::class, ZoneTrackingState::class],
@@ -84,14 +81,6 @@ abstract class SilentZoneDatabase : RoomDatabase() {
                 )
                     .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigrationOnDowngrade()
-                    .addCallback(object : Callback() {
-                        override fun onCreate(db: SupportSQLiteDatabase) {
-                            super.onCreate(db)
-                            CoroutineScope(Dispatchers.IO).launch {
-                                INSTANCE?.categoryRuleDao()?.insertAll(CategoryRule.defaultRules())
-                            }
-                        }
-                    })
                     .build()
                 INSTANCE = instance
                 instance

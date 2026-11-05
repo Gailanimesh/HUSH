@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hush_window">#F4F1F6</color>
+    <color name="hush_splash">#15111B</color>
+    <color name="hush_icon_background">#15111B</color>
+
+    <style name="Theme.Hush" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/hush_window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Hush.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/hush_splash</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Hush</item>
+    </style>
+</resources>

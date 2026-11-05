@@ -1,100 +1,82 @@
 package com.silentzone.ui
 
 import android.Manifest
-import android.os.Build
-import android.os.Bundle
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.ui.dashboard.DashboardScreen
 import com.silentzone.ui.dashboard.DashboardViewModel
+import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.theme.HushTheme
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: DashboardViewModel by viewModels()
 
-    private var onRingtonePickedCallback: ((String?, String?) -> Unit)? = null
+    private var onRingtonePicked: ((String?, String?) -> Unit)? = null
 
-    private val ringtonePickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            }
-            val uriString = uri?.toString()
-            val title = uri?.let {
-                try {
-                    RingtoneManager.getRingtone(this, it)?.getTitle(this)
-                } catch (e: Exception) {
-                    null
-                }
-            } ?: "Default Alarm Tone"
-            onRingtonePickedCallback?.invoke(uriString, title)
+    private val ringtonePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val uri = result.data?.let {
+            IntentCompat.getParcelableExtra(it, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
         }
+        val title = uri?.let { runCatching { RingtoneManager.getRingtone(this, it)?.getTitle(this) }.getOrNull() }
+        onRingtonePicked?.invoke(uri?.toString(), title)
     }
 
-    fun launchRingtonePicker(existingUri: String?, onPicked: (String?, String?) -> Unit) {
-        onRingtonePickedCallback = onPicked
-        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM or RingtoneManager.TYPE_RINGTONE or RingtoneManager.TYPE_NOTIFICATION)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
-            if (existingUri != null) {
-                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existingUri))
-            }
+    private val foregroundLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.none { it } && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            // "Don't ask again": the only way forward is the app's settings page.
+            PermissionHandler.openAppSettings(this)
         }
-        ringtonePickerLauncher.launch(intent)
+        viewModel.refresh()
     }
 
-    private val locationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        viewModel.refreshPermissions()
-        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (fineGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Progressive: prompt for background location next
-            requestBackgroundLocation()
+    private val backgroundLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        ) {
+            PermissionHandler.openAppSettings(this)
         }
+        viewModel.refresh()
     }
 
-    private val backgroundLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        viewModel.refreshPermissions()
-    }
-
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        viewModel.refreshPermissions()
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            PermissionHandler.openAppSettings(this)
+        }
+        viewModel.refresh()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         setContent {
-            val themeMode by viewModel.themeMode.collectAsState()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             HushTheme(themeMode = themeMode) {
                 DashboardScreen(
                     viewModel = viewModel,
-                    onRequestLocationPermissions = { requestForegroundLocation() },
-                    onRequestBackgroundLocation = { requestBackgroundLocation() },
-                    onRequestNotificationPermission = { requestNotificationPermission() },
-                    onPickRingtone = { currentUri, callback ->
-                        launchRingtonePicker(currentUri, callback)
-                    }
+                    onRequestLocationPermissions = ::requestForegroundLocation,
+                    onRequestBackgroundLocation = ::requestBackgroundLocation,
+                    onRequestNotificationPermission = ::requestNotifications,
+                    onPickRingtone = ::pickRingtone
                 )
             }
         }
@@ -102,28 +84,36 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshPermissions()
-        viewModel.refreshCurrentLocation()
+        viewModel.refresh()
     }
 
     private fun requestForegroundLocation() {
-        locationPermissionLauncher.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
+        foregroundLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     private fun requestBackgroundLocation() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        // Android only offers "Allow all the time" after foreground access is granted.
+        if (!fine) requestForegroundLocation() else backgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    private fun pickRingtone(existingUri: String?, onPicked: (String?, String?) -> Unit) {
+        onRingtonePicked = onPicked
+        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Alarm sound")
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            existingUri?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it)) }
         }
+        runCatching { ringtonePicker.launch(intent) }
     }
 }

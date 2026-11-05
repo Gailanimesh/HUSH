@@ -1,47 +1,85 @@
 package com.silentzone.ui.theme
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Modern Hush Dark Obsidian Palette
-val Obsidian950 = Color(0xFF0B0F19)
-val Obsidian900 = Color(0xFF111827)
-val ObsidianCard = Color(0xFF151D2E)
-val ObsidianCardBorder = Color(0xFF223048)
+/*
+ * Hush palette — "house lights down".
+ * The places Hush quiets are cinemas, chapels, libraries and meeting rooms: velvet seats,
+ * brass fittings, low light. Lilac marks "quiet", brass marks "arrival", ember marks problems.
+ */
 
-// Vibrant Accents
-val ElectricMint = Color(0xFF10B981)
-val MintGlow = Color(0xFF34D399)
-val SoftIris = Color(0xFF6366F1)
-val IrisGlow = Color(0xFF818CF8)
+// Dark
+internal val Velvet = Color(0xFF15111B)
+internal val Plum = Color(0xFF201A28)
+internal val PlumRaised = Color(0xFF2A2234)
+internal val Seam = Color(0xFF3A3046)
+internal val Chalk = Color(0xFFF2ECF5)
+internal val Dusk = Color(0xFFA699B3)
+internal val LilacGlow = Color(0xFFC9B8FF)
+internal val LilacDeep = Color(0xFF2C2242)
+internal val BrassGlow = Color(0xFFE6B565)
+internal val BrassDeep = Color(0xFF3A2C14)
+internal val EmberGlow = Color(0xFFFF8B7B)
+internal val EmberDeep = Color(0xFF45201C)
 
-// Text tokens
-val TextPrimaryDark = Color(0xFFF9FAFB)
-val TextSecondaryDark = Color(0xFF94A3B8)
-val TextMutedDark = Color(0xFF64748B)
+// Light
+internal val Mist = Color(0xFFF4F1F6)
+internal val Paper = Color(0xFFFFFFFF)
+internal val PaperRaised = Color(0xFFF9F7FA)
+internal val Thread = Color(0xFFE3DCE8)
+internal val Ink = Color(0xFF1B1421)
+internal val Slate = Color(0xFF6E6278)
+internal val LilacInk = Color(0xFF5B3FCF)
+internal val LilacWash = Color(0xFFECE6FF)
+internal val BrassInk = Color(0xFF8A5A0B)
+internal val BrassWash = Color(0xFFF8EDD8)
+internal val EmberInk = Color(0xFFB93A2A)
+internal val EmberWash = Color(0xFFFBE5E1)
 
-val CardLight = Color(0xFFFFFFFF)
-val CardLightBorder = Color(0xFFE2E8F0)
-val BackgroundLight = Color(0xFFF8FAFC)
-val TextPrimaryLight = Color(0xFF0F172A)
-val TextSecondaryLight = Color(0xFF475569)
+/** Semantic roles Material's scheme has no slot for. */
+@Immutable
+data class HushColors(
+    val quiet: Color,
+    val onQuiet: Color,
+    val quietContainer: Color,
+    val arrival: Color,
+    val onArrival: Color,
+    val arrivalContainer: Color,
+    val alert: Color,
+    val alertContainer: Color,
+    val hairline: Color,
+    val raised: Color,
+    val isDark: Boolean
+)
 
-// Backwards-compatible Slate palette tokens
-val Slate900 = Color(0xFF0F172A)
-val Slate800 = Color(0xFF1E293B)
-val Slate700 = Color(0xFF334155)
-val Slate600 = Color(0xFF475569)
-val Slate100 = Color(0xFFF1F5F9)
-val Slate50 = Color(0xFFF8FAFC)
+internal val DarkHushColors = HushColors(
+    quiet = LilacGlow,
+    onQuiet = Velvet,
+    quietContainer = LilacDeep,
+    arrival = BrassGlow,
+    onArrival = Velvet,
+    arrivalContainer = BrassDeep,
+    alert = EmberGlow,
+    alertContainer = EmberDeep,
+    hairline = Seam,
+    raised = PlumRaised,
+    isDark = true
+)
 
-val Emerald500 = Color(0xFF10B981)
-val Emerald600 = Color(0xFF059669)
-val Emerald50 = Color(0xFFECFDF5)
+internal val LightHushColors = HushColors(
+    quiet = LilacInk,
+    onQuiet = Paper,
+    quietContainer = LilacWash,
+    arrival = BrassInk,
+    onArrival = Paper,
+    arrivalContainer = BrassWash,
+    alert = EmberInk,
+    alertContainer = EmberWash,
+    hairline = Thread,
+    raised = PaperRaised,
+    isDark = false
+)
 
-val Amber500 = Color(0xFFF59E0B)
-val Amber50 = Color(0xFFFFFBEB)
-
-val Rose500 = Color(0xFFF43F5E)
-val Rose50 = Color(0xFFFFF1F2)
-
-val Indigo600 = Color(0xFF4F46E5)
-val Indigo50 = Color(0xFFEEF2FF)
+val LocalHushColors = staticCompositionLocalOf { DarkHushColors }

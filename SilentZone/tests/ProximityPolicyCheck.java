@@ -32,6 +32,13 @@ public class ProximityPolicyCheck {
         check(ProximityPolicy.distanceLabel(95.6f, 50, 12).equals(
             "96m to centre · radius 100m · GPS ±12m"), "Display shares effective radius");
         check(ProximityPolicy.distanceLabel(10, 100, Float.NaN).contains("accuracy unknown"), "Unknown accuracy label");
+        check(ProximityPolicy.tierFor(300, 20, 0) == ProximityPolicy.Tier.NEAR, "GPS near a boundary");
+        check(ProximityPolicy.tierFor(2000, 20, 0) == ProximityPolicy.Tier.MID, "Balanced power mid-range");
+        check(ProximityPolicy.tierFor(20000, 50, 0) == ProximityPolicy.Tier.FAR, "Low power far away");
+        check(ProximityPolicy.tierFor(2000, 20, 20) == ProximityPolicy.Tier.NEAR, "Speed widens the near band");
+        check(!ProximityPolicy.usableForRecovery(true, 30, 180_000), "Recovery rejects old fixes");
+        check(ProximityPolicy.formatDistance(1450).equals("1.4 km") || ProximityPolicy.formatDistance(1450).equals("1.5 km"), "Distance format");
+        check(ProximityPolicy.formatDistance(84).equals("80 m"), "Short distance format");
         System.out.println(checks + " production policy checks passed");
     }
 }

@@ -1,128 +1,145 @@
 package com.silentzone.ui.permission
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
+/** One thing Hush needs from the system, in the order the user should grant them. */
+enum class SetupStep(val required: Boolean) {
+    LOCATION_SERVICES(required = true),
+    PRECISE_LOCATION(required = true),
+    BACKGROUND_LOCATION(required = true),
+    NOTIFICATIONS(required = true),
+    FULL_SCREEN_ALERTS(required = false),
+    DND_ACCESS(required = false),
+    BATTERY(required = false)
+}
+
 data class PermissionStatus(
+    val isLocationEnabled: Boolean,
     val hasFineLocation: Boolean,
     val hasBackgroundLocation: Boolean,
     val hasNotificationPermission: Boolean,
+    val canUseFullScreenIntent: Boolean,
     val hasNotificationPolicyAccess: Boolean,
-    val isLocationEnabled: Boolean = true,
-    val isBatteryOptimizationIgnored: Boolean = true
+    val dndAccessAvailable: Boolean,
+    val isBatteryOptimizationIgnored: Boolean
 ) {
-    val canUseGeofencing: Boolean
-        get() = hasFineLocation && hasBackgroundLocation
+    /** Steps still open, most important first. */
+    val pendingSteps: List<SetupStep>
+        get() = buildList {
+            if (!isLocationEnabled) add(SetupStep.LOCATION_SERVICES)
+            if (!hasFineLocation) add(SetupStep.PRECISE_LOCATION)
+            if (!hasBackgroundLocation) add(SetupStep.BACKGROUND_LOCATION)
+            if (!hasNotificationPermission) add(SetupStep.NOTIFICATIONS)
+            if (!canUseFullScreenIntent) add(SetupStep.FULL_SCREEN_ALERTS)
+            if (dndAccessAvailable && !hasNotificationPolicyAccess) add(SetupStep.DND_ACCESS)
+            if (!isBatteryOptimizationIgnored) add(SetupStep.BATTERY)
+        }
 
-    val isFullyConfigured: Boolean
-        get() = canUseGeofencing && hasNotificationPermission && hasNotificationPolicyAccess && isLocationEnabled && isBatteryOptimizationIgnored
+    val canRunInBackground: Boolean
+        get() = isLocationEnabled && hasFineLocation && hasBackgroundLocation
+
+    val requiredStepsRemaining: Int
+        get() = pendingSteps.count { it.required }
+
+    companion object {
+        val Unknown = PermissionStatus(
+            isLocationEnabled = true, hasFineLocation = true, hasBackgroundLocation = true,
+            hasNotificationPermission = true, canUseFullScreenIntent = true,
+            hasNotificationPolicyAccess = true, dndAccessAvailable = true, isBatteryOptimizationIgnored = true
+        )
+    }
 }
 
 object PermissionHandler {
 
     fun checkPermissions(context: Context): PermissionStatus {
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+        fun granted(permission: String) =
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-        val hasBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_BACKGROUND_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-
-        val hasNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-
-        val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val hasPolicy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            notifManager.isNotificationPolicyAccessGranted
-        } else {
-            true
-        }
-
-        val locationEnabled = isLocationEnabled(context)
-        val batteryIgnored = isIgnoringBatteryOptimizations(context)
-
+        val notificationManager = context.getSystemService(NotificationManager::class.java)
+        val lowRam = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
         return PermissionStatus(
-            hasFineLocation = hasFine,
-            hasBackgroundLocation = hasBg,
-            hasNotificationPermission = hasNotif,
-            hasNotificationPolicyAccess = hasPolicy,
-            isLocationEnabled = locationEnabled,
-            isBatteryOptimizationIgnored = batteryIgnored
+            isLocationEnabled = isLocationEnabled(context),
+            hasFineLocation = granted(Manifest.permission.ACCESS_FINE_LOCATION),
+            hasBackgroundLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+            hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                granted(Manifest.permission.POST_NOTIFICATIONS),
+            canUseFullScreenIntent = NotificationManagerCompat.from(context).canUseFullScreenIntent(),
+            hasNotificationPolicyAccess = notificationManager?.isNotificationPolicyAccessGranted == true,
+            // Android Go devices have no Do Not Disturb access screen.
+            dndAccessAvailable = !lowRam,
+            isBatteryOptimizationIgnored = isIgnoringBatteryOptimizations(context)
         )
     }
 
-    fun openNotificationPolicySettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            context.startActivity(intent)
-        }
-    }
-
     fun isLocationEnabled(context: Context): Boolean {
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return false
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            locationManager.isLocationEnabled
+            lm.isLocationEnabled
         } else {
-            locationManager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
-            locationManager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            @Suppress("DEPRECATION")
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         }
     }
 
-    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            return pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
-        }
-        return true
-    }
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) ?: true
 
-    fun requestIgnoreBatteryOptimizations(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                openAppSettings(context)
-            }
+    fun openLocationSettings(context: Context) =
+        launch(context, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+
+    fun openNotificationPolicySettings(context: Context) =
+        launch(context, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+
+    fun openFullScreenIntentSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            launch(context, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri(context)))
+        } else {
+            openAppSettings(context)
         }
     }
 
-    fun openLocationSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        context.startActivity(intent)
-    }
+    /**
+     * Opens the system list where the user can exempt Hush from battery optimisation.
+     * (The direct "ignore optimisations?" prompt needs a Play-restricted permission.)
+     */
+    fun openBatteryOptimizationSettings(context: Context) =
+        launch(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
 
     fun openAppSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", context.packageName, null)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri(context))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (ignored: ActivityNotFoundException) {
         }
-        context.startActivity(intent)
+    }
+
+    private fun packageUri(context: Context): Uri = Uri.fromParts("package", context.packageName, null)
+
+    /** OEM builds sometimes drop settings screens; fall back to the app's own settings page. */
+    private fun launch(context: Context, intent: Intent) {
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: ActivityNotFoundException) {
+            openAppSettings(context)
+        } catch (e: SecurityException) {
+            openAppSettings(context)
+        }
     }
 }

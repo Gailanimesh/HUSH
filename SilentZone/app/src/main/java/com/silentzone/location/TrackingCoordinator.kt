@@ -4,217 +4,127 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
-import com.silentzone.sound.SoundProfileManager
-import com.silentzone.alarm.AlarmVibrationService
+import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.silentzone.data.db.SilentZoneDatabase
+import com.silentzone.data.model.SilenceZone
+import com.silentzone.data.model.TravelAlarm
 import com.silentzone.geofence.GeofenceManager
-import com.silentzone.data.model.ZoneTrackingState
+import com.silentzone.location.ProximityPolicy.Position
+import com.silentzone.sound.SoundProfileManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Single source of truth for background tracking recovery.
+ * Single entry point for putting tracking back into a correct state after anything that can
+ * break it: reboot, app update, process death (watchdog), or a permission change.
  *
- * Silent Zones are primarily maintained by Android geofencing.
- * RealtimeLocationService is reserved for armed Travel Alarms.
+ * 1. Repairs bookkeeping (stale sound holds, silenced-but-disabled zones).
+ * 2. Re-registers Play Services geofences (cleared by reboots and updates).
+ * 3. If the live service is not already tracking precisely, takes one fresh fix and applies any
+ *    missed enter / exit / arrival — Android does not replay geofence events after a reboot.
+ * 4. Starts or stops the realtime service to match what is enabled.
  */
 object TrackingCoordinator {
+
+    private const val TAG = "TrackingCoordinator"
 
     enum class Reason {
         APP_START,
         BOOT,
         PACKAGE_REPLACED,
         WATCHDOG,
-        PERMISSION_CHANGED,
-        LOCATION_SETTINGS_CHANGED
+        PERMISSION_CHANGED
     }
 
     suspend fun reconcile(context: Context, reason: Reason) = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
-        val db = SilentZoneDatabase.getDatabase(appContext)
-        val geofenceManager = GeofenceManager(appContext)
+        val app = context.applicationContext
+        val db = SilentZoneDatabase.getDatabase(app)
+        val zoneDao = db.silenceZoneDao()
 
-        if (!hasBackgroundLocation(appContext)) {
+        RealtimeLocationService.transitionMutex.withLock {
+            repairBookkeeping(app, db)
+        }
+
+        val activeZones = zoneDao.getActiveZones()
+        val armedAlarms = db.travelAlarmDao().getArmedAlarms()
+        Log.d(TAG, "reconcile($reason): ${activeZones.size} zones, ${armedAlarms.size} alarms")
+
+        if (!hasBackgroundLocation(app)) {
+            // Without "Allow all the time" nothing can run from the background; the visible
+            // activity starts tracking itself when opened.
             return@withContext
         }
 
-        val activeZones = db.silenceZoneDao().getActiveZones()
-        val armedAlarms = db.travelAlarmDao().getArmedAlarms()
+        val geofences = GeofenceManager(app)
+        activeZones.forEach { geofences.addSilenceZoneGeofence(it) }
+        armedAlarms.forEach { geofences.addTravelAlarmGeofence(it) }
 
-        // Request IDs make registration idempotent, so this is safe after any
-        // reboot, process death, app update, or watchdog wakeup.
-        activeZones.forEach { geofenceManager.addSilenceZoneGeofence(it) }
-        armedAlarms.forEach { geofenceManager.addTravelAlarmGeofence(it) }
-
-        // Recovery pass: if the process died while already inside a zone, Android
-        // may not deliver another ENTER event. Reconcile the persisted state once.
-        val location = LocationHelper(appContext).getFreshHighAccuracyLocation(4000L)
-        if (location != null && (!location.hasAccuracy() || location.accuracy <= 100f)) {
-            reconcileZonesAtLocation(appContext, db, activeZones, location)
-            reconcileArmedAlarmsAtLocation(appContext, db, geofenceManager, armedAlarms, location)
+        if ((activeZones.isNotEmpty() || armedAlarms.isNotEmpty()) && !RealtimeLocationService.isHealthy()) {
+            val fix = LocationHelper(app).getRecoveryFix()
+            if (fix != null) {
+                RealtimeLocationService.transitionMutex.withLock {
+                    // Re-read under the lock: the live service may have acted meanwhile.
+                    applyFix(app, db, zoneDao.getActiveZones(), db.travelAlarmDao().getArmedAlarms(), fix)
+                }
+            }
         }
 
         LocationMonitorController.syncMonitoringState(
-            appContext,
-            activeZonesCount = activeZones.size,
-            armedAlarmsCount = armedAlarms.size,
-            enabledRulesCount = 0
+            app,
+            activeZonesCount = zoneDao.getActiveZones().size,
+            armedAlarmsCount = db.travelAlarmDao().getArmedAlarms().size
         )
+        WatchdogReceiver.scheduleHeartbeat(app)
     }
 
+    private suspend fun repairBookkeeping(context: Context, db: SilentZoneDatabase) {
+        val dao = db.silenceZoneDao()
+        // A disabled zone can never be holding the phone quiet.
+        dao.clearSilenceOnInactiveZones()
+        SoundProfileManager(context).pruneHolds(dao.getSilencedZones().map { it.id }.toSet())
+        db.zoneTrackingStateDao().deleteOrphans()
+    }
 
-    private suspend fun reconcileZonesAtLocation(
+    private suspend fun applyFix(
         context: Context,
         db: SilentZoneDatabase,
-        zones: List<com.silentzone.data.model.SilenceZone>,
-        location: Location
+        zones: List<SilenceZone>,
+        alarms: List<TravelAlarm>,
+        fix: Location
     ) {
-        val soundManager = SoundProfileManager(context)
-        val stateDao = db.zoneTrackingStateDao()
         val now = System.currentTimeMillis()
-
         for (zone in zones) {
-            val result = FloatArray(1)
-            Location.distanceBetween(
-                location.latitude, location.longitude,
-                zone.latitude, zone.longitude,
-                result
-            )
-            val radius = zone.radius.coerceAtLeast(GeofenceManager.MIN_ZONE_RADIUS_METERS)
-            val inside = result[0] <= radius
-
-            if (inside) {
-                if (!zone.currentlySilenced && zone.dwellMinutes <= 0) {
-                    val prior = soundManager.getCurrentRingerMode()
-                    if (soundManager.captureAndApplyZone(zone.id, zone.targetMode)) {
-                        db.silenceZoneDao().updateSilenceState(zone.id, true, prior)
-                        stateDao.upsert(
-                            ZoneTrackingState(
-                                zoneId = zone.id,
-                                state = ZoneTrackingState.State.SILENCED,
-                                stateSinceEpochMs = now,
-                                lastVerifiedAtEpochMs = now,
-                                lastLatitude = location.latitude,
-                                lastLongitude = location.longitude,
-                                lastAccuracyMeters = location.accuracy
-                            )
-                        )
-                    }
-                } else if (!zone.currentlySilenced && zone.dwellMinutes > 0) {
-                    val existing = stateDao.get(zone.id)
-                    val deadline = existing?.dwellDeadlineEpochMs
-                        ?: (now + zone.dwellMinutes * 60_000L)
-                    stateDao.upsert(
-                        ZoneTrackingState(
-                            zoneId = zone.id,
-                            state = if (now >= deadline) ZoneTrackingState.State.SILENCED else ZoneTrackingState.State.DWELLING,
-                            stateSinceEpochMs = existing?.stateSinceEpochMs ?: now,
-                            dwellDeadlineEpochMs = deadline,
-                            lastVerifiedAtEpochMs = now,
-                            lastLatitude = location.latitude,
-                            lastLongitude = location.longitude,
-                            lastAccuracyMeters = location.accuracy
-                        )
-                    )
-                    if (now >= deadline) {
-                        val prior = soundManager.getCurrentRingerMode()
-                        if (soundManager.captureAndApplyZone(zone.id, zone.targetMode)) {
-                            db.silenceZoneDao().updateSilenceState(zone.id, true, prior)
-                        }
-                    }
+            val distance = ZoneTransitions.distanceMeters(fix, zone.latitude, zone.longitude)
+            when (ProximityPolicy.classify(distance, zone.radius, fix.accuracy)) {
+                Position.INSIDE -> if (!zone.currentlySilenced) {
+                    val due = zone.dwellMinutes <= 0 || now >= ZoneTransitions.dwellDeadline(db, zone, now, fix)
+                    if (due) ZoneTransitions.silence(context, db, zone, fix, now)
+                }
+                Position.OUTSIDE -> if (zone.currentlySilenced) {
+                    ZoneTransitions.restore(context, db, zone, fix, now)
                 } else {
-                    stateDao.upsert(
-                        ZoneTrackingState(
-                            zoneId = zone.id,
-                            state = ZoneTrackingState.State.SILENCED,
-                            stateSinceEpochMs = now,
-                            lastVerifiedAtEpochMs = now,
-                            lastLatitude = location.latitude,
-                            lastLongitude = location.longitude,
-                            lastAccuracyMeters = location.accuracy
-                        )
-                    )
+                    ZoneTransitions.markOutside(db, zone.id, now, fix)
                 }
-            } else if (zone.currentlySilenced) {
-                val otherInside = zones.any { other ->
-                    other.id != zone.id && other.currentlySilenced &&
-                        distanceMeters(location, other.latitude, other.longitude) <=
-                        other.radius.coerceAtLeast(GeofenceManager.MIN_ZONE_RADIUS_METERS)
-                }
-                soundManager.releaseZoneAndRestore(zone.id, forceFullRestore = !otherInside)
-                db.silenceZoneDao().updateSilenceState(zone.id, false, zone.priorRingerMode)
-                stateDao.upsert(
-                    ZoneTrackingState(
-                        zoneId = zone.id,
-                        state = ZoneTrackingState.State.OUTSIDE,
-                        stateSinceEpochMs = now,
-                        lastVerifiedAtEpochMs = now,
-                        lastLatitude = location.latitude,
-                        lastLongitude = location.longitude,
-                        lastAccuracyMeters = location.accuracy
-                    )
-                )
+                Position.UNCERTAIN -> Unit
             }
         }
-        stateDao.deleteOrphans()
-    }
-
-    private suspend fun reconcileArmedAlarmsAtLocation(
-        context: Context,
-        db: SilentZoneDatabase,
-        geofenceManager: GeofenceManager,
-        alarms: List<com.silentzone.data.model.TravelAlarm>,
-        location: Location
-    ) {
         for (alarm in alarms) {
-            if (!alarm.isArmed || alarm.hasTriggeredThisTrip) continue
-            if (distanceMeters(location, alarm.latitude, alarm.longitude) <= alarm.radius) {
-                db.travelAlarmDao().updateTriggeredStatus(alarm.id, true, false)
-                geofenceManager.removeTravelAlarmGeofence(alarm.id)
-                val intent = android.content.Intent(context, AlarmVibrationService::class.java).apply {
-                    action = AlarmVibrationService.ACTION_START_ALARM
-                    putExtra(AlarmVibrationService.EXTRA_ALARM_ID, alarm.id)
-                    putExtra(AlarmVibrationService.EXTRA_ALARM_NAME, alarm.name)
-                    putExtra(AlarmVibrationService.EXTRA_VIBRATION_ONLY, alarm.vibrationOnly)
-                    putExtra(AlarmVibrationService.EXTRA_RINGTONE_URI, alarm.ringtoneUri)
-                }
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+            val distance = ZoneTransitions.distanceMeters(fix, alarm.latitude, alarm.longitude)
+            if (ProximityPolicy.classify(distance, alarm.radius, fix.accuracy) == Position.INSIDE) {
+                ZoneTransitions.fireAlarm(context, db, alarm)
             }
         }
     }
 
-    private fun distanceMeters(location: Location, latitude: Double, longitude: Double): Float {
-        val result = FloatArray(1)
-        Location.distanceBetween(location.latitude, location.longitude, latitude, longitude, result)
-        return result[0]
-    }
-
- 
-    private fun hasBackgroundLocation(context: Context): Boolean {
-        val fine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        val coarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        val background = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_BACKGROUND_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-
-        return (fine || coarse) && background
+    fun hasBackgroundLocation(context: Context): Boolean {
+        val foreground = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            .any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        val background = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        return foreground && background
     }
 }

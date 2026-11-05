@@ -1,123 +1,161 @@
 package com.silentzone.alarm
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.RingtoneManager
-import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.silentzone.R
+import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.MainActivity
 
-class TravelAlarmNotifier(private val context: Context) {
+/** Owns Hush's notification channels and every notification except the monitor's live status. */
+class TravelAlarmNotifier(context: Context) {
 
-    private val notificationManager =
-        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private val context = context.applicationContext
+    private val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     companion object {
         const val CHANNEL_SILENCE_ZONE = "channel_silence_zone"
         const val CHANNEL_TRAVEL_ALARM_ALERT = "channel_travel_alarm_alert_v3"
-        const val CHANNEL_TRAVEL_ALARM_SOUND = "channel_travel_alarm_alert_v3" // alias for backward compatibility
-        const val CHANNEL_TRAVEL_ALARM_VIBRATE = "channel_travel_alarm_alert_v3" // alias for backward compatibility
-        const val CHANNEL_TRAVEL_ALARM = "channel_travel_alarm_alert_v3" // alias for backward compatibility
         const val CHANNEL_REALTIME_MONITOR = "channel_realtime_monitor"
 
         const val NOTIF_ID_SILENCE_STATUS = 1001
         const val NOTIF_ID_TRAVEL_ALARM = 2001
+        const val NOTIF_ID_MISSED_ARRIVAL = 2002
         const val NOTIF_ID_REALTIME_MONITOR = 3001
+        private const val TAG = "TravelAlarmNotifier"
     }
 
     init {
-        createNotificationChannels()
+        createChannels()
     }
 
-    private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val silenceChannel = NotificationChannel(
-                CHANNEL_SILENCE_ZONE,
-                context.getString(R.string.channel_silence_zone_name),
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = context.getString(R.string.channel_silence_zone_desc)
-            }
+    private fun createChannels() {
+        val quiet = NotificationChannel(
+            CHANNEL_SILENCE_ZONE,
+            context.getString(R.string.channel_silence_zone_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply { description = context.getString(R.string.channel_silence_zone_desc) }
 
-            // Transit Arrival Alarm Channel (Sound & Vibration are managed with full hardware looping by AlarmVibrationService)
-            // Channel sound and vibration are explicitly disabled to prevent Android OS from firing a duplicate clashing tone.
-            val alarmAlertChannel = NotificationChannel(
-                CHANNEL_TRAVEL_ALARM_ALERT,
-                "Transit Arrival Alert",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Full-screen destination arrival alerts"
-                setSound(null, null)
-                enableVibration(false)
-            }
+        // Sound and vibration come from AlarmVibrationService so the system never plays a second tone.
+        val arrival = NotificationChannel(
+            CHANNEL_TRAVEL_ALARM_ALERT,
+            context.getString(R.string.channel_travel_alarm_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.channel_travel_alarm_desc)
+            setSound(null, null)
+            enableVibration(false)
+            setBypassDnd(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
 
-            val monitorChannel = NotificationChannel(
-                CHANNEL_REALTIME_MONITOR,
-                context.getString(R.string.channel_monitor_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = context.getString(R.string.channel_monitor_desc)
-                setShowBadge(false)
-            }
+        val monitor = NotificationChannel(
+            CHANNEL_REALTIME_MONITOR,
+            context.getString(R.string.channel_monitor_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = context.getString(R.string.channel_monitor_desc)
+            setShowBadge(false)
+        }
 
-            notificationManager.createNotificationChannel(silenceChannel)
-            notificationManager.createNotificationChannel(alarmAlertChannel)
-            notificationManager.createNotificationChannel(monitorChannel)
-
-            // Delete obsolete channels to purge conflicting sound settings on existing devices
-            try {
-                notificationManager.deleteNotificationChannel("channel_travel_alarm_sound")
-                notificationManager.deleteNotificationChannel("channel_travel_alarm_vibrate")
-            } catch (ignored: Exception) {}
+        manager.createNotificationChannels(listOf(quiet, arrival, monitor))
+        runCatching {
+            manager.deleteNotificationChannel("channel_travel_alarm_sound")
+            manager.deleteNotificationChannel("channel_travel_alarm_vibrate")
         }
     }
 
-    fun showSilenceZoneNotification(zoneName: String, isSilenced: Boolean, targetMode: Int = com.silentzone.sound.ZoneSoundMode.VIBRATE) {
-        val openIntent = Intent(context, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            0,
-            openIntent,
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        context, 0, Intent(context, MainActivity::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    fun showSilenceZoneNotification(zoneName: String, isSilenced: Boolean, targetMode: Int = ZoneSoundMode.VIBRATE) {
+        val title = if (isSilenced) {
+            context.getString(R.string.notif_quiet_title, zoneName)
+        } else {
+            context.getString(R.string.notif_restored_title)
+        }
+        val text = if (isSilenced) {
+            context.getString(R.string.notif_quiet_text, ZoneSoundMode.getLabel(targetMode).lowercase())
+        } else {
+            context.getString(R.string.notif_restored_text, zoneName)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_SILENCE_ZONE)
+            .setSmallIcon(R.drawable.ic_stat_hush)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setTimeoutAfter(if (isSilenced) 0L else 60_000L)
+            .build()
+        post(NOTIF_ID_SILENCE_STATUS, notification)
+    }
+
+    /** Ongoing alarm notification; its full-screen intent shows the alert over the lock screen. */
+    fun buildArrivalNotification(alarmId: Long, alarmName: String): Notification {
+        val fullScreen = PendingIntent.getActivity(
+            context, alarmId.toInt(),
+            AlarmAlertActivity.intent(context, alarmId, alarmName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val modeLabel = when (targetMode) {
-            com.silentzone.sound.ZoneSoundMode.DO_NOT_DISTURB -> "Do Not Disturb"
-            com.silentzone.sound.ZoneSoundMode.SILENT -> "Silent"
-            else -> "Vibrate"
-        }
-        val title = if (isSilenced) "SilentZone Active ($modeLabel)" else "SilentZone Restored"
-        val message = if (isSilenced) {
-            "Active in \"$zoneName\". Sound profile set to $modeLabel."
-        } else {
-            "Exited \"$zoneName\". Prior ringer mode restored."
-        }
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_SILENCE_ZONE)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode)
-            .setContentTitle(title)
-            .setContentText(message)
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(title)
-                    .bigText(message)
-                    .setSummaryText("Hush Ambient Control")
-            )
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        val stop = PendingIntent.getBroadcast(
+            context, alarmId.toInt(),
+            Intent(context, TravelAlarmDismissReceiver::class.java)
+                .putExtra(TravelAlarmDismissReceiver.EXTRA_ALARM_ID, alarmId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_TRAVEL_ALARM_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_hush)
+            .setContentTitle(context.getString(R.string.notif_arrival_title, alarmName))
+            .setContentText(context.getString(R.string.notif_arrival_text))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(fullScreen)
+            .setFullScreenIntent(fullScreen, true)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .addAction(R.drawable.ic_stat_hush, context.getString(R.string.action_stop_alarm), stop)
             .build()
+    }
 
-        notificationManager.notify(NOTIF_ID_SILENCE_STATUS, notification)
+    /** Used when the ringing service cannot start: still reaches the user, with the system's alarm treatment. */
+    fun showArrivalFallback(alarmId: Long, alarmName: String) {
+        post(NOTIF_ID_TRAVEL_ALARM, buildArrivalNotification(alarmId, alarmName))
+    }
+
+    fun showMissedArrival(alarmId: Long, alarmName: String) {
+        val notification = NotificationCompat.Builder(context, CHANNEL_SILENCE_ZONE)
+            .setSmallIcon(R.drawable.ic_stat_hush)
+            .setContentTitle(context.getString(R.string.notif_missed_title, alarmName))
+            .setContentText(context.getString(R.string.notif_missed_text))
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .build()
+        post(NOTIF_ID_MISSED_ARRIVAL + alarmId.toInt(), notification)
     }
 
     fun cancelTravelAlarmNotification() {
-        notificationManager.cancel(NOTIF_ID_TRAVEL_ALARM)
-        notificationManager.cancel(AlarmVibrationService.NOTIFICATION_ID)
+        manager.cancel(NOTIF_ID_TRAVEL_ALARM)
+    }
+
+    private fun post(id: Int, notification: Notification) {
+        val allowed = android.os.Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!allowed) return
+        try {
+            manager.notify(id, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notification blocked", e)
+        }
     }
 }

@@ -1,2 +1,12 @@
 /SilentZone_PRD.md
 /task.md
+# Build outputs and local tooling
+*.apk
+*.aab
+*.zip
+SilentZone/.kotlin/
+SilentZone/build-check.log
+SilentZone/keystore.properties
+*.jks
+*.keystore
+SilentZone/build-check.ps1

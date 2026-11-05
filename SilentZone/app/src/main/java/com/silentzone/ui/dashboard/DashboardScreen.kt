@@ -1,581 +1,692 @@
 package com.silentzone.ui.dashboard
 
+import android.location.Location
+import android.media.AudioManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.TravelExplore
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
+import com.silentzone.data.places.DiscoveredPlace
+import com.silentzone.location.ProximityPolicy
+import com.silentzone.sound.ZoneSoundMode
+import com.silentzone.ui.components.EmptyMessage
+import com.silentzone.ui.components.GroupedList
+import com.silentzone.ui.components.RouteGlyph
+import com.silentzone.ui.components.RowDivider
+import com.silentzone.ui.components.SoundGlyph
+import com.silentzone.ui.components.glyphModeFor
+import com.silentzone.ui.map.InteractiveMapPickerDialog
 import com.silentzone.ui.permission.PermissionHandler
-import com.silentzone.ui.permission.PermissionStatus
-import com.silentzone.ui.theme.Amber50
-import com.silentzone.ui.theme.Amber500
-import com.silentzone.ui.theme.Emerald50
-import com.silentzone.ui.theme.Emerald600
-import com.silentzone.ui.theme.Rose50
-import com.silentzone.ui.theme.Rose500
-import com.silentzone.ui.theme.Slate600
-import com.silentzone.ui.theme.Slate900
+import com.silentzone.ui.permission.SetupStep
+import com.silentzone.ui.theme.AppThemeMode
+import com.silentzone.ui.theme.FigureStyle
+import com.silentzone.ui.theme.Hush
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class HomeTab(val label: String) { PLACES("Places"), TRIPS("Trips"), NEARBY("Nearby") }
+
+private sealed interface Editor {
+    data class Zone(val draft: ZoneDraft) : Editor
+    data class Alarm(val draft: AlarmDraft) : Editor
+}
+
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
     onRequestLocationPermissions: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onPickRingtone: (existingUri: String?, onPicked: (String?, String?) -> Unit) -> Unit = { _, _ -> }
+    onPickRingtone: (existingUri: String?, onPicked: (String?, String?) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
-    val silenceZones by viewModel.silenceZones.collectAsState()
-    val travelAlarms by viewModel.travelAlarms.collectAsState()
-    val permissions by viewModel.permissionStatus.collectAsState()
-    val userLocation by viewModel.userLocation.collectAsState()
-    val isMonitoringActive by viewModel.isMonitoringActive.collectAsState()
+    val zones by viewModel.zones.collectAsStateWithLifecycle()
+    val alarms by viewModel.alarms.collectAsStateWithLifecycle()
+    val sound by viewModel.soundState.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissionStatus.collectAsStateWithLifecycle()
+    val dismissedSteps by viewModel.dismissedSteps.collectAsStateWithLifecycle()
+    val location by viewModel.userLocation.collectAsStateWithLifecycle()
+    val ringingId by viewModel.ringingAlarmId.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val categories by viewModel.selectedCategories.collectAsStateWithLifecycle()
+    val searchRadius by viewModel.searchRadius.collectAsStateWithLifecycle()
+    val places by viewModel.discoveredPlaces.collectAsStateWithLifecycle()
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showAddZoneDialog by remember { mutableStateOf(false) }
-    var showAddAlarmDialog by remember { mutableStateOf(false) }
-    var editingZone by remember { mutableStateOf<SilenceZone?>(null) }
-    var editingAlarm by remember { mutableStateOf<TravelAlarm?>(null) }
-    var prefilledPlace by remember { mutableStateOf<com.silentzone.data.places.DiscoveredPlace?>(null) }
-    var viewingPlaceOnMap by remember { mutableStateOf<com.silentzone.data.places.DiscoveredPlace?>(null) }
+    var tab by rememberSaveable { mutableStateOf(HomeTab.PLACES) }
+    var editor by remember { mutableStateOf<Editor?>(null) }
+    var mapOpen by remember { mutableStateOf(false) }
+    var previewPlace by remember { mutableStateOf<DiscoveredPlace?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun newZone() {
+        val here = viewModel.freshLocationOrNull()
+        editor = Editor.Zone(ZoneDraft(latitude = here?.latitude, longitude = here?.longitude))
+    }
+    fun newTrip() { editor = Editor.Alarm(AlarmDraft()) }
+
+    fun runStep(step: SetupStep) = when (step) {
+        SetupStep.LOCATION_SERVICES -> PermissionHandler.openLocationSettings(context)
+        SetupStep.PRECISE_LOCATION -> onRequestLocationPermissions()
+        SetupStep.BACKGROUND_LOCATION -> onRequestBackgroundLocation()
+        SetupStep.NOTIFICATIONS -> onRequestNotificationPermission()
+        SetupStep.FULL_SCREEN_ALERTS -> PermissionHandler.openFullScreenIntentSettings(context)
+        SetupStep.DND_ACCESS -> PermissionHandler.openNotificationPolicySettings(context)
+        SetupStep.BATTERY -> PermissionHandler.openBatteryOptimizationSettings(context)
+    }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.VolumeOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Hush",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Ambient Shield & Transit Alarms",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    val themeMode by viewModel.themeMode.collectAsState()
-                    IconButton(onClick = { viewModel.toggleThemeMode() }) {
-                        Icon(
-                            imageVector = when (themeMode) {
-                                com.silentzone.ui.theme.AppThemeMode.LIGHT -> Icons.Default.LightMode
-                                com.silentzone.ui.theme.AppThemeMode.DARK -> Icons.Default.DarkMode
-                                com.silentzone.ui.theme.AppThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
-                            },
-                            contentDescription = "Toggle Theme (Light / Dark / System)",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    if (userLocation != null) {
-                        StatusBadge(
-                            text = if (isMonitoringActive) "● Monitoring" else "● Last location",
-                            bgColor = MaterialTheme.colorScheme.primaryContainer,
-                            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(end = 12.dp)
-                        )
-                    } else if (isMonitoringActive) {
-                        StatusBadge(
-                            text = "● Locating...",
-                            bgColor = MaterialTheme.colorScheme.surfaceVariant,
-                            textColor = Amber500,
-                            modifier = Modifier.padding(end = 12.dp)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.navigationBars,
+        snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (selectedTab != 2) {
-                FloatingActionButton(
-                    onClick = {
-                        if (selectedTab == 0) {
-                            prefilledPlace = null
-                            showAddZoneDialog = true
-                        } else {
-                            showAddAlarmDialog = true
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = if (selectedTab == 0) "Add Silence Zone" else "Add Travel Alarm"
-                    )
-                }
+            when (tab) {
+                HomeTab.PLACES -> if (zones.isNotEmpty()) AddButton("New place", Hush.colors.quiet, Hush.colors.onQuiet, ::newZone)
+                HomeTab.TRIPS -> if (alarms.isNotEmpty()) AddButton("New trip", Hush.colors.arrival, Hush.colors.onArrival, ::newTrip)
+                HomeTab.NEARBY -> Unit
             }
         }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
+    ) { padding ->
+        val listState = rememberLazyListState()
+        val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120 } }
+        val scrimAlpha by animateFloatAsState(if (scrolled) 0.94f else 0f, label = "statusScrim")
+        Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 96.dp)
         ) {
-            // Progressive Permission Banner (PRD §3)
-            PermissionBanner(
-                status = permissions,
-                onRequestLocation = onRequestLocationPermissions,
-                onRequestBackground = onRequestBackgroundLocation,
-                onRequestNotification = onRequestNotificationPermission,
-                onOpenDndSettings = { PermissionHandler.openNotificationPolicySettings(context) }
-            )
-
-            // Section Tabs: Clean 3-Segment TabRow
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                divider = {},
-                indicator = { tabPositions ->
-                    if (selectedTab < tabPositions.size) {
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.background(Color.Transparent),
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Zones (${silenceZones.size})", maxLines = 1)
-                        }
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.background(Color.Transparent),
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Alarms (${travelAlarms.size})", maxLines = 1)
-                        }
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.background(Color.Transparent),
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.Default.TravelExplore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Discover", maxLines = 1)
-                        }
-                    }
+            item(key = "hero") {
+                HeroPanel(
+                    sound = sound,
+                    activeZones = zones.count { it.isActive },
+                    trip = alarms.firstOrNull { it.isArmed && !it.hasTriggeredThisTrip },
+                    ringingTrip = alarms.firstOrNull { it.id == ringingId },
+                    location = location,
+                    themeMode = themeMode,
+                    onCycleTheme = viewModel::cycleThemeMode,
+                    onRestoreSound = { sound.quietZones.forEach(viewModel::restoreSoundNow) },
+                    onStopAlarm = { context.stopService(android.content.Intent(context, com.silentzone.alarm.AlarmVibrationService::class.java)) },
+                    onOpenTrips = { tab = HomeTab.TRIPS }
                 )
             }
-
-            // Tab Content
-            when (selectedTab) {
-                0 -> {
-                    if (silenceZones.isEmpty()) {
-                        EmptyState(
-                            message = "No silence zones defined.\nTap + to add a quiet zone (e.g. Church, Cinema).",
-                            actionLabel = "Add Zone",
-                            onAction = { showAddZoneDialog = true }
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(silenceZones, key = { it.id }) { zone ->
-                                SilenceZoneCard(
-                                    zone = zone,
-                                    onToggleActive = { viewModel.toggleSilenceZoneActive(zone) },
-                                    onCancelSilence = { viewModel.manualCancelSilence(zone) },
-                                    onEdit = { editingZone = zone },
-                                    onDelete = { viewModel.deleteSilenceZone(zone) },
-                                    userLocation = userLocation
-                                )
-                            }
-                        }
-                    }
-                }
-                1 -> {
-                    if (travelAlarms.isEmpty()) {
-                        EmptyState(
-                            message = "No travel alarms configured.\nTap + to add a transit stop destination.",
-                            actionLabel = "Add Alarm",
-                            onAction = { showAddAlarmDialog = true }
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(travelAlarms, key = { it.id }) { alarm ->
-                                TravelAlarmCard(
-                                    alarm = alarm,
-                                    onToggleArmed = { viewModel.toggleTravelAlarmArmed(alarm) },
-                                    onResetAlarm = { viewModel.resetTravelAlarm(alarm) },
-                                    onEdit = { editingAlarm = alarm },
-                                    onDelete = { viewModel.deleteTravelAlarm(alarm) },
-                                    userLocation = userLocation
-                                )
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    SmartCategoryScreen(
-                        viewModel = viewModel,
-                        onPlaceSelected = { place ->
-                            prefilledPlace = place
-                            selectedTab = 0
-                            showAddZoneDialog = true
-                        },
-                        onPlaceViewOnMap = { place ->
-                            viewingPlaceOnMap = place
-                        }
+            val step = permissions.pendingSteps.firstOrNull { it.required || it.name !in dismissedSteps }
+            if (step != null) {
+                item(key = "setup") {
+                    SetupCard(
+                        step = step,
+                        remaining = permissions.pendingSteps.count { it.required || it.name !in dismissedSteps },
+                        onAction = { runStep(step) },
+                        onSkip = if (step.required) null else ({ viewModel.dismissStep(step) })
                     )
                 }
             }
+            item(key = "tabs") {
+                SectionTabs(selected = tab, places = zones.size, trips = alarms.size, onSelect = { tab = it })
+            }
+            when (tab) {
+                HomeTab.PLACES -> placesSection(
+                    zones = zones,
+                    location = location,
+                    onOpen = { editor = Editor.Zone(ZoneDraft.from(it)) },
+                    onToggle = viewModel::setZoneActive,
+                    onRestore = viewModel::restoreSoundNow,
+                    onAdd = ::newZone,
+                    onBrowse = { tab = HomeTab.NEARBY }
+                )
+                HomeTab.TRIPS -> tripsSection(
+                    alarms = alarms,
+                    location = location,
+                    onOpen = { editor = Editor.Alarm(AlarmDraft.from(it)) },
+                    onToggle = viewModel::setAlarmArmed,
+                    onAdd = ::newTrip
+                )
+                HomeTab.NEARBY -> nearbySection(
+                    selectedCategories = categories,
+                    searchRadius = searchRadius,
+                    places = places,
+                    scanState = scanState,
+                    onToggleCategory = viewModel::toggleCategory,
+                    onRadius = viewModel::setSearchRadius,
+                    onSearch = viewModel::scanNearby,
+                    onOpenPlace = { place -> scope.launch { editor = Editor.Zone(viewModel.draftFor(place)) } },
+                    onViewOnMap = { previewPlace = it }
+                )
+            }
+        }
+        // Keeps scrolled content legible under the transparent status bar.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
+        )
         }
     }
 
-    if (showAddZoneDialog) {
-        AddSilenceZoneDialog(
-            initialName = prefilledPlace?.name ?: "",
-            initialLat = prefilledPlace?.latitude,
-            initialLng = prefilledPlace?.longitude,
-            onDismiss = {
-                showAddZoneDialog = false
-                prefilledPlace = null
+    // --- Editors --------------------------------------------------------------------------
+
+    val current = editor
+    if (current is Editor.Zone && !mapOpen) {
+        ZoneEditorSheet(
+            draft = current.draft,
+            onDraftChange = { editor = Editor.Zone(it) },
+            hasDndAccess = permissions.hasNotificationPolicyAccess || !permissions.dndAccessAvailable,
+            onAllowDnd = { PermissionHandler.openNotificationPolicySettings(context) },
+            onPickOnMap = { mapOpen = true },
+            onUseMyLocation = viewModel::currentLocation,
+            onSave = {
+                viewModel.saveZone(current.draft)
+                editor = null
+                if (current.draft.id == 0L) tab = HomeTab.PLACES
             },
-            onConfirm = { name, lat, lng, radius, dwell, targetMode ->
-                viewModel.addSilenceZone(name, lat, lng, radius, dwell, targetMode)
-                showAddZoneDialog = false
-                prefilledPlace = null
+            onDelete = zones.firstOrNull { it.id == current.draft.id }?.let { zone ->
+                {
+                    editor = null
+                    viewModel.deleteZone(zone)
+                    scope.launch {
+                        val result = snackbar.showSnackbar("${zone.name} deleted", "Undo", duration = SnackbarDuration.Long)
+                        if (result == SnackbarResult.ActionPerformed) viewModel.undoDeleteZone(zone)
+                    }
+                }
             },
-            onFetchCurrentLocation = { viewModel.getCurrentLocation() }
+            onDismiss = { editor = null }
+        )
+    }
+    if (current is Editor.Alarm && !mapOpen) {
+        AlarmEditorSheet(
+            draft = current.draft,
+            onDraftChange = { editor = Editor.Alarm(it) },
+            userLocation = location,
+            onPickOnMap = { mapOpen = true },
+            onUseMyLocation = viewModel::currentLocation,
+            onPickTone = {
+                onPickRingtone(current.draft.ringtoneUri) { uri, title ->
+                    (editor as? Editor.Alarm)?.let { editor = Editor.Alarm(it.draft.copy(ringtoneUri = uri, ringtoneTitle = title)) }
+                }
+            },
+            onSave = {
+                viewModel.saveAlarm(current.draft)
+                editor = null
+                tab = HomeTab.TRIPS
+            },
+            onDelete = alarms.firstOrNull { it.id == current.draft.id }?.let { alarm ->
+                {
+                    editor = null
+                    viewModel.deleteAlarm(alarm)
+                    scope.launch {
+                        val result = snackbar.showSnackbar("${alarm.name} deleted", "Undo", duration = SnackbarDuration.Long)
+                        if (result == SnackbarResult.ActionPerformed) viewModel.undoDeleteAlarm(alarm)
+                    }
+                }
+            },
+            onDismiss = { editor = null }
         )
     }
 
-    if (showAddAlarmDialog) {
-        AddTravelAlarmDialog(
-            onDismiss = { showAddAlarmDialog = false },
-            onConfirm = { name, lat, lng, radius, vibrationOnly, ringtoneUri, ringtoneTitle ->
-                viewModel.addTravelAlarm(name, lat, lng, radius, vibrationOnly, ringtoneUri, ringtoneTitle)
-                showAddAlarmDialog = false
-            },
-            onFetchCurrentLocation = { viewModel.getCurrentLocation() },
-            onPickRingtone = onPickRingtone
+    if (mapOpen && current != null) {
+        val (lat, lng, radius, name) = when (current) {
+            is Editor.Zone -> MapSeed(current.draft.latitude, current.draft.longitude, current.draft.radius, current.draft.name)
+            is Editor.Alarm -> MapSeed(current.draft.latitude, current.draft.longitude, current.draft.radius, current.draft.name)
+        }
+        InteractiveMapPickerDialog(
+            initialLat = lat ?: location?.latitude ?: 0.0,
+            initialLng = lng ?: location?.longitude ?: 0.0,
+            initialRadius = radius,
+            initialName = name,
+            onFetchCurrentLocation = viewModel::currentLocation,
+            onDismiss = { mapOpen = false },
+            onConfirm = { pickedName, pLat, pLng, pRadius ->
+                editor = when (current) {
+                    is Editor.Zone -> Editor.Zone(
+                        current.draft.copy(
+                            name = current.draft.name.ifBlank { pickedName },
+                            latitude = pLat, longitude = pLng,
+                            radius = pRadius.coerceIn(100f, 1000f)
+                        )
+                    )
+                    is Editor.Alarm -> Editor.Alarm(
+                        current.draft.copy(
+                            name = current.draft.name.ifBlank { pickedName },
+                            latitude = pLat, longitude = pLng,
+                            radius = pRadius.coerceIn(200f, 3000f)
+                        )
+                    )
+                }
+                mapOpen = false
+            }
         )
     }
 
-    editingZone?.let { zone ->
-        EditSilenceZoneDialog(
-            zone = zone,
-            onDismiss = { editingZone = null },
-            onConfirm = { updatedZone ->
-                viewModel.updateSilenceZone(updatedZone)
-                editingZone = null
-            },
-            onFetchCurrentLocation = { viewModel.getCurrentLocation() }
-        )
-    }
-
-    editingAlarm?.let { alarm ->
-        EditTravelAlarmDialog(
-            alarm = alarm,
-            onDismiss = { editingAlarm = null },
-            onConfirm = { updatedAlarm ->
-                viewModel.updateTravelAlarm(updatedAlarm)
-                editingAlarm = null
-            },
-            onFetchCurrentLocation = { viewModel.getCurrentLocation() },
-            onPickRingtone = onPickRingtone
-        )
-    }
-
-    viewingPlaceOnMap?.let { place ->
-        com.silentzone.ui.map.InteractiveMapPickerDialog(
+    previewPlace?.let { place ->
+        InteractiveMapPickerDialog(
             initialLat = place.latitude,
             initialLng = place.longitude,
             initialRadius = 150f,
             initialName = place.name,
-            onFetchCurrentLocation = viewModel::getCurrentLocation,
-            onDismiss = { viewingPlaceOnMap = null },
-            onConfirm = { name, lat, lng, radius ->
-                viewingPlaceOnMap = null
-                prefilledPlace = place.copy(
-                    name = name.ifBlank { place.name },
-                    latitude = lat,
-                    longitude = lng
-                )
-                selectedTab = 0
-                showAddZoneDialog = true
+            onFetchCurrentLocation = viewModel::currentLocation,
+            onDismiss = { previewPlace = null },
+            onConfirm = { pickedName, pLat, pLng, pRadius ->
+                previewPlace = null
+                scope.launch {
+                    val base = viewModel.draftFor(place)
+                    editor = Editor.Zone(
+                        base.copy(
+                            name = pickedName.ifBlank { place.name },
+                            latitude = pLat, longitude = pLng,
+                            radius = pRadius.coerceIn(100f, 1000f)
+                        )
+                    )
+                }
             }
         )
     }
 }
 
+private data class MapSeed(val lat: Double?, val lng: Double?, val radius: Float, val name: String)
+
+// --- Hero ---------------------------------------------------------------------------------
+
 @Composable
-fun PermissionBanner(
-    status: PermissionStatus,
-    onRequestLocation: () -> Unit,
-    onRequestBackground: () -> Unit,
-    onRequestNotification: () -> Unit,
-    onOpenDndSettings: () -> Unit
+private fun HeroPanel(
+    sound: SoundState,
+    activeZones: Int,
+    trip: TravelAlarm?,
+    ringingTrip: TravelAlarm?,
+    location: Location?,
+    themeMode: AppThemeMode,
+    onCycleTheme: () -> Unit,
+    onRestoreSound: () -> Unit,
+    onStopAlarm: () -> Unit,
+    onOpenTrips: () -> Unit
 ) {
-    if (status.isFullyConfigured) return
-    val context = LocalContext.current
+    val colors = Hush.colors
+    val quiet = sound.quietZones.isNotEmpty()
+    val background by animateColorAsState(
+        if (quiet) colors.quietContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        label = "heroBackground"
+    )
+    val glyphColor = if (quiet) colors.quiet else MaterialTheme.colorScheme.onSurface
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = Amber500,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Setup Required for 24/7 Protection",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 14.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            when {
-                !status.isLocationEnabled -> {
-                    Text(
-                        text = "Device GPS / Location is turned OFF. Hush requires device location to detect silent zones and track transit stops.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = { PermissionHandler.openLocationSettings(context) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = Color.Black)
-                    ) {
-                        Text("Turn On Device Location", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                !status.hasFineLocation -> {
-                    Text(
-                        text = "Precise location access is needed for instant geofenced sound automation.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = onRequestLocation,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = Color.Black)
-                    ) {
-                        Text("Grant Location", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                !status.hasBackgroundLocation -> {
-                    Text(
-                        text = "Background location keeps your quiet zones and transit alarms active 24/7 when the app is closed.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = onRequestBackground,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = Color.Black)
-                    ) {
-                        Text("Allow in Background (\"Allow all the time\")", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                !status.hasNotificationPermission -> {
-                    Text(
-                        text = "Notification access is required to alert you when reaching transit destinations and entering quiet zones.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = onRequestNotification,
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = Color.Black)
-                    ) {
-                        Text("Enable Notifications", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                !status.hasNotificationPolicyAccess -> {
-                    Text(
-                        text = "Do Not Disturb / Audio access allows Hush to automatically mute and restore your phone's ringer.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onOpenDndSettings,
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Text("Open DND Access Settings")
-                    }
-                }
-
-                !status.isBatteryOptimizationIgnored -> {
-                    Text(
-                        text = "Battery Saver may freeze location scanning after 1-2 hours in your pocket. Disable battery optimization for 100% reliable 24/7 scanning.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = { PermissionHandler.requestIgnoreBatteryOptimizations(context) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Amber500, contentColor = Color.Black)
-                    ) {
-                        Text("Enable 24/7 Background (No Restrictions)", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+    val headline = when {
+        quiet -> {
+            val first = sound.quietZones.first().name
+            val more = sound.quietZones.size - 1
+            if (more > 0) "Quiet at $first and $more more" else "Quiet at $first"
         }
+        sound.dndOn -> "Do Not Disturb is on"
+        sound.ringerMode == AudioManager.RINGER_MODE_SILENT -> "Your phone is silent"
+        sound.ringerMode == AudioManager.RINGER_MODE_VIBRATE -> "On vibrate"
+        else -> "Ringer on"
     }
-}
+    val detail = when {
+        quiet -> "${ZoneSoundMode.getLabel(sound.quietZones.first().targetMode)} until you leave. Your earlier settings come back after."
+        activeZones == 1 -> "Hush will quiet it at your saved place."
+        activeZones > 1 -> "Hush will quiet it at $activeZones saved places."
+        else -> "Save a place and Hush will quiet your phone whenever you're there."
+    }
 
-@Composable
-fun EmptyState(
-    message: String,
-    actionLabel: String,
-    onAction: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center
+    Surface(
+        color = background,
+        shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            Modifier
+                .statusBarsPadding()
+                .padding(start = 24.dp, end = 12.dp, top = 4.dp, bottom = 28.dp)
         ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Hush",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f).semantics { heading() }
+                )
+                IconButton(onClick = onCycleTheme) {
+                    Icon(
+                        when (themeMode) {
+                            AppThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
+                            AppThemeMode.DARK -> Icons.Filled.DarkMode
+                            AppThemeMode.LIGHT -> Icons.Filled.LightMode
+                        },
+                        contentDescription = "Appearance: ${themeMode.name.lowercase()}. Tap to change.",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            SoundGlyph(
+                mode = glyphModeFor(sound.ringerMode, quiet || sound.dndOn),
+                color = glyphColor,
+                modifier = Modifier.size(width = 96.dp, height = 60.dp)
             )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onAction) {
-                Text(actionLabel)
+            Spacer(Modifier.height(18.dp))
+            Column(Modifier.padding(end = 12.dp)) {
+                Text(
+                    headline,
+                    style = MaterialTheme.typography.displayMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (quiet) {
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onRestoreSound, shape = CircleShape) {
+                        Text("Restore sound now", color = colors.quiet)
+                    }
+                }
+                val shownTrip = ringingTrip ?: trip
+                if (shownTrip != null) {
+                    Spacer(Modifier.height(20.dp))
+                    TripStrip(
+                        trip = shownTrip,
+                        ringing = ringingTrip != null,
+                        location = location,
+                        onStop = onStopAlarm,
+                        onOpen = onOpenTrips
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun TripStrip(trip: TravelAlarm, ringing: Boolean, location: Location?, onStop: () -> Unit, onOpen: () -> Unit) {
+    val colors = Hush.colors
+    val distance = location?.let {
+        val d = FloatArray(1)
+        Location.distanceBetween(it.latitude, it.longitude, trip.latitude, trip.longitude, d)
+        d[0]
+    }
+    Surface(
+        color = colors.arrivalContainer,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
+    ) {
+        Row(Modifier.padding(start = 6.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            RouteGlyph(armed = true, arrived = ringing)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (ringing) "Arriving now" else "Wake-up alarm",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.arrival
+                )
+                Text(trip.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (ringing) {
+                Button(
+                    onClick = onStop,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.arrival, contentColor = colors.onArrival)
+                ) { Text("Stop") }
+            } else if (distance != null) {
+                Text(
+                    ProximityPolicy.formatDistance(distance),
+                    style = FigureStyle.copy(fontSize = MaterialTheme.typography.displaySmall.fontSize),
+                    color = colors.arrival
+                )
+            }
+        }
+    }
+}
+
+// --- Setup --------------------------------------------------------------------------------
+
+private data class StepCopy(val title: String, val body: String, val action: String)
+
+private fun copyFor(step: SetupStep) = when (step) {
+    SetupStep.LOCATION_SERVICES -> StepCopy("Turn on location", "Hush can't tell where you are while location is off.", "Open location settings")
+    SetupStep.PRECISE_LOCATION -> StepCopy("Allow precise location", "Places can be as small as one building, so Hush needs your exact position.", "Allow")
+    SetupStep.BACKGROUND_LOCATION -> StepCopy("Allow location all the time", "This keeps places and trips working while Hush is closed. On the next screen, choose \"Allow all the time\".", "Continue")
+    SetupStep.NOTIFICATIONS -> StepCopy("Allow notifications", "Arrival alarms need them, and Hush uses them to tell you when your phone goes quiet.", "Allow")
+    SetupStep.FULL_SCREEN_ALERTS -> StepCopy("Allow lock-screen alarms", "Lets an arrival alarm fill the screen while your phone is locked.", "Open settings")
+    SetupStep.DND_ACCESS -> StepCopy("Allow Do Not Disturb access", "Needed for Silent and Do Not Disturb places. Without it, those places use vibrate.", "Open settings")
+    SetupStep.BATTERY -> StepCopy("Let Hush run in the background", "Some phones stop apps to save battery. Find Hush in the list and choose \"Don't optimise\".", "Open battery settings")
+}
+
+@Composable
+private fun SetupCard(step: SetupStep, remaining: Int, onAction: () -> Unit, onSkip: (() -> Unit)?) {
+    val copy = copyFor(step)
+    val accent = if (step.required) Hush.colors.alert else Hush.colors.quiet
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Text(
+                if (remaining == 1) "One step left" else "$remaining steps left",
+                style = MaterialTheme.typography.labelMedium,
+                color = accent
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(copy.title, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(4.dp))
+            Text(copy.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = onAction,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surface
+                    )
+                ) { Text(copy.action) }
+                if (onSkip != null) {
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onSkip) { Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        }
+    }
+}
+
+// --- Tabs and lists -----------------------------------------------------------------------
+
+@Composable
+private fun SectionTabs(selected: HomeTab, places: Int, trips: Int, onSelect: (HomeTab) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(28.dp)
+    ) {
+        HomeTab.entries.forEach { t ->
+            val isSelected = t == selected
+            val count = when (t) {
+                HomeTab.PLACES -> places
+                HomeTab.TRIPS -> trips
+                HomeTab.NEARBY -> 0
+            }
+            val accent = if (t == HomeTab.TRIPS) Hush.colors.arrival else Hush.colors.quiet
+            val underline by animateDpAsState(if (isSelected) 20.dp else 0.dp, label = "tabUnderline")
+            Column(
+                Modifier
+                    .clickable(role = Role.Tab) { onSelect(t) }
+                    .semantics { this.selected = isSelected }
+                    .padding(vertical = 6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        t.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (count > 0) {
+                        Spacer(Modifier.width(5.dp))
+                        Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.height(3.dp).width(underline).background(accent, CircleShape))
+            }
+        }
+    }
+}
+
+private fun LazyListScope.placesSection(
+    zones: List<SilenceZone>,
+    location: Location?,
+    onOpen: (SilenceZone) -> Unit,
+    onToggle: (SilenceZone, Boolean) -> Unit,
+    onRestore: (SilenceZone) -> Unit,
+    onAdd: () -> Unit,
+    onBrowse: () -> Unit
+) {
+    if (zones.isEmpty()) {
+        item(key = "places-empty") {
+            EmptyMessage(
+                title = "No quiet places yet",
+                body = "Save the places where your phone should go quiet: a cinema, a place of worship, a library, the office."
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Button(
+                        onClick = onAdd,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.quiet, contentColor = Hush.colors.onQuiet)
+                    ) { Text("Add a place") }
+                    TextButton(onClick = onBrowse) { Text("Find places near me", color = Hush.colors.quiet) }
+                }
+            }
+        }
+        return
+    }
+    itemsIndexed(zones, key = { _, z -> "zone-${z.id}" }) { index, zone ->
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            GroupedList(shape = groupShape(index, zones.size)) {
+                ZoneRow(
+                    zone = zone,
+                    userLocation = location,
+                    onOpen = { onOpen(zone) },
+                    onToggle = { onToggle(zone, it) },
+                    onRestoreSound = { onRestore(zone) }
+                )
+                if (index < zones.lastIndex) RowDivider()
+            }
+        }
+    }
+}
+
+private fun LazyListScope.tripsSection(
+    alarms: List<TravelAlarm>,
+    location: Location?,
+    onOpen: (TravelAlarm) -> Unit,
+    onToggle: (TravelAlarm, Boolean) -> Unit,
+    onAdd: () -> Unit
+) {
+    if (alarms.isEmpty()) {
+        item(key = "trips-empty") {
+            EmptyMessage(
+                title = "No trips yet",
+                body = "Set your stop before you doze off on the bus or train. Hush rings when you're close, even in silent mode."
+            ) {
+                Button(
+                    onClick = onAdd,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.arrival, contentColor = Hush.colors.onArrival)
+                ) { Text("Plan a trip") }
+            }
+        }
+        return
+    }
+    item(key = "trips-note") {
+        Text(
+            "One trip can be on at a time. Turning one on turns the others off.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+        )
+    }
+    itemsIndexed(alarms, key = { _, a -> "trip-${a.id}" }) { index, alarm ->
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            GroupedList(shape = groupShape(index, alarms.size)) {
+                TripRow(
+                    alarm = alarm,
+                    userLocation = location,
+                    onOpen = { onOpen(alarm) },
+                    onToggle = { onToggle(alarm, it) }
+                )
+                if (index < alarms.lastIndex) RowDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddButton(label: String, container: androidx.compose.ui.graphics.Color, content: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+        text = { Text(label) },
+        shape = CircleShape,
+        containerColor = container,
+        contentColor = content
+    )
 }

@@ -1,10 +1,41 @@
 <resources>
     <string name="app_name">Hush</string>
-    <string name="channel_silence_zone_name">Hush Ambient Status</string>
-    <string name="channel_silence_zone_desc">Notifications regarding quiet zone activation and deactivation</string>
-    <string name="channel_travel_alarm_name">Hush Transit Wake Alarms</string>
-    <string name="channel_travel_alarm_desc">High-priority alerts when reaching transit destinations</string>
-    <string name="channel_monitor_name">Hush Background Shield</string>
-    <string name="channel_monitor_desc">Foreground service monitoring quiet zones and transit alarms with high precision</string>
-    <string name="google_maps_key" translatable="false">YOUR_API_KEY_HERE</string>
+
+    <!-- Notification channels -->
+    <string name="channel_silence_zone_name">Quiet places</string>
+    <string name="channel_silence_zone_desc">When your phone goes quiet at a saved place and when sound comes back</string>
+    <string name="channel_travel_alarm_name">Arrival alarms</string>
+    <string name="channel_travel_alarm_desc">Rings when you reach a destination you asked to be woken at</string>
+    <string name="channel_monitor_name">Location status</string>
+    <string name="channel_monitor_desc">Shown while Hush is watching your places and trips</string>
+
+    <!-- Location service status -->
+    <string name="monitor_title">Hush is watching your places</string>
+    <string name="monitor_status_starting">Finding your location</string>
+    <string name="monitor_status_alarm">%2$s to %1$s</string>
+    <string name="monitor_status_alarm_pending">Arrival alarm on for %1$s</string>
+    <string name="monitor_status_quiet">Quiet at %1$s</string>
+    <plurals name="monitor_status_watching">
+        <item quantity="one">Watching %d place</item>
+        <item quantity="other">Watching %d places</item>
+    </plurals>
+
+    <!-- Zone notifications -->
+    <string name="notif_quiet_title">Quiet at %1$s</string>
+    <string name="notif_quiet_text">Your phone is on %1$s until you leave.</string>
+    <string name="notif_restored_title">Sound is back</string>
+    <string name="notif_restored_text">You left %1$s. Your earlier sound settings are restored.</string>
+
+    <!-- Arrival alarm -->
+    <string name="alarm_default_destination">your stop</string>
+    <string name="notif_arrival_title">You\'re arriving at %1$s</string>
+    <string name="notif_arrival_text">Tap to open, or stop the alarm.</string>
+    <string name="action_stop_alarm">Stop</string>
+    <string name="notif_missed_title">Alarm for %1$s stopped after 10 minutes</string>
+    <string name="notif_missed_text">Nobody stopped it, so Hush went quiet to save your battery.</string>
+    <string name="alarm_screen_kicker">You\'re arriving</string>
+    <string name="alarm_screen_body">You\'re inside the distance you chose to be woken at.</string>
+    <string name="alarm_screen_stop">I\'m awake</string>
+    <string name="alarm_screen_open">Stop and open Hush</string>
+    <string name="alarm_screen_hint">Volume buttons and the power button also stop it.</string>
 </resources>

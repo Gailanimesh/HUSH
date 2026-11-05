@@ -47,4 +47,7 @@ interface SilenceZoneDao {
 
     @Query("UPDATE silence_zones SET isActive = :isActive WHERE id = :id")
     suspend fun updateActiveStatus(id: Long, isActive: Boolean)
+
+    @Query("UPDATE silence_zones SET currentlySilenced = 0 WHERE isActive = 0 AND currentlySilenced = 1")
+    suspend fun clearSilenceOnInactiveZones(): Int
 }
