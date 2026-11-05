@@ -52,12 +52,14 @@ place search send positions to the services that answer them:
 - Without a key, or when Ola fails, Photon (`photon.komoot.io`) receives those positions, and
   Overpass the Nearby search location when Photon can't answer. Map tiles come from OpenFreeMap
   (with a key, only when Ola's style fails to load).
-- Coordinates are sent at full precision. Only the key the app caches Overpass answers under
-  is rounded.
+- Ola and Photon get coordinates at full precision. Overpass gets them rounded to 4 decimal
+  places (about 11 m).
+- Whether Ola and Photon count as "sharing" or as service providers on Play's form is the
+  owner's call.
 
 ## 3. Map and place search
 
-The map uses MapLibre. With an Ola key it uses Ola's styles, and switches to OpenFreeMap by itself when Ola's style fails to load. Without a key it uses OpenFreeMap's vector styles. The attribution is shown on the map and must stay visible; on OpenFreeMap it reads "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors".
+The map uses MapLibre. With an Ola key it uses Ola's styles, and switches to OpenFreeMap by itself when Ola's style fails to load. Without a key it uses OpenFreeMap's vector styles. The attribution opens from the map's (i) button, which must stay visible; on OpenFreeMap it reads "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors".
 
 Place search uses Ola Maps when a key is set, and asks Photon alongside it for suggestions. Without a key, or when Ola answers 401, 403, 429 or a server error, it uses OpenStreetMap's Photon service, with Overpass as the backup for nearby places when Photon is down or rate-limited. Requests identify the app with its own User-Agent (`Hush/<version> (Android; +https://github.com/Gailanimesh/personal-projects)`).
 
@@ -71,7 +73,7 @@ MapLibre declares OpenGL ES 3.0 as required, so Play only offers the app to devi
 
 Ola's free allowance is 100,000 calls per API per month (at the time of writing). The app works without the key and uses the free services above.
 
-The key is compiled into the APK, so anyone with the APK can extract it, and every install draws on the key's one allowance. Map tiles and styles count against it, as well as Places calls.
+The key is compiled into the APK, so anyone with the APK can extract it, and every install draws on the key's one allowance. Map tile and style requests may be metered too; check Ola's pricing page for each API's allowance.
 
 - Use a key made only for this app.
 - Apply whatever restrictions or usage alerts the Ola console offers.
