@@ -6,6 +6,7 @@ import com.silentzone.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -66,8 +67,22 @@ class PlacesRepository(
         }
     }.flowOn(mergeDispatcher)
 
-    suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> =
-        withFallback { it.suggest(query, near) }
+    /**
+     * Under Ola, both providers are asked at once and their answers merged (Ola's autocomplete
+     * misses landmarks Photon finds); either one failing still leaves the other's answers.
+     */
+    suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
+        val backup = fallback
+        if (!usingOla || backup == null) return withFallback { it.suggest(query, near) }
+        val (fromPrimary, fromBackup) = coroutineScope {
+            val primaryCall = async { attempt { primary.suggest(query, near) } }
+            val backupCall = async { attempt { backup.suggest(query, near) } }
+            primaryCall.await() to backupCall.await()
+        }
+        val primaryFailure = fromPrimary.exceptionOrNull()
+        if (primaryFailure != null && fromBackup.isFailure) throw primaryFailure
+        return mergeSuggestions(fromPrimary.getOrDefault(emptyList()) + fromBackup.getOrDefault(emptyList()), near)
+    }
 
     suspend fun resolve(s: Suggestion): Place? = withFallback { it.resolve(s) }
 
@@ -85,7 +100,33 @@ class PlacesRepository(
         }
     }
 
-    private class Entry(val place: Place, val normalizedName: String)
+    private suspend fun <T> attempt(call: suspend () -> T): Result<T> =
+        try {
+            Result.success(call())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PlacesException) {
+            Result.failure(e)
+        }
+
+    /**
+     * Drops later copies of a venue (so Ola's record wins over Photon's), then sorts by distance
+     * from [near]; suggestions without coordinates follow in provider order.
+     */
+    private fun mergeSuggestions(all: List<Suggestion>, near: GeoPoint?): List<Suggestion> {
+        val unique = ArrayList<Suggestion>(all.size)
+        for (s in all) if (unique.none { PlaceText.sameVenue(it, s) }) unique += s
+        val distances = unique.map { s ->
+            val lat = s.latitude
+            val lng = s.longitude
+            if (near == null || lat == null || lng == null) null else metersBetween(near.latitude, near.longitude, lat, lng)
+        }
+        val located = unique.indices.filter { distances[it] != null }.sortedBy { distances[it] }
+        val unlocated = unique.indices.filter { distances[it] == null }
+        return (located + unlocated).take(MAX_SUGGESTIONS).map { unique[it] }
+    }
+
+    private class Entry(val place: Place, val normalizedName: String, val nameTokens: Set<String>)
 
     /** Sorted, capped, deduped buffer; names are normalised once per place. */
     private inner class MergeBuffer {
@@ -96,11 +137,12 @@ class PlacesRepository(
             for (raw in incoming) {
                 if (isHidden(raw)) continue
                 val distance = metersBetween(center.latitude, center.longitude, raw.latitude, raw.longitude)
-                val entry = Entry(raw.copy(distanceMeters = distance.toInt()), DeletedPlacesStore.normalize(raw.name))
-                val duplicate = byId[entry.place.id] ?: entries.firstOrNull {
-                    it.normalizedName == entry.normalizedName &&
-                        metersBetween(it.place.latitude, it.place.longitude, entry.place.latitude, entry.place.longitude) < DEDUPE_METERS
-                }
+                val entry = Entry(
+                    raw.copy(distanceMeters = distance.toInt()),
+                    DeletedPlacesStore.normalize(raw.name),
+                    PlaceText.nameTokens(raw.name)
+                )
+                val duplicate = byId[entry.place.id] ?: entries.firstOrNull { sameVenue(it, entry) }
                 if (duplicate == null) {
                     entries += entry
                     byId[entry.place.id] = entry
@@ -116,6 +158,16 @@ class PlacesRepository(
         }
 
         fun snapshot(): List<Place> = entries.map { it.place }
+
+        /** The same name close by, or a variant of the name ("Pvt Ltd", "&" for "And") at the same spot. */
+        private fun sameVenue(a: Entry, b: Entry): Boolean {
+            if (a.normalizedName == b.normalizedName &&
+                metersBetween(a.place.latitude, a.place.longitude, b.place.latitude, b.place.longitude) < DEDUPE_METERS
+            ) {
+                return true
+            }
+            return PlaceText.sameVenue(a.place, a.nameTokens, b.place, b.nameTokens)
+        }
     }
 
     private fun metersBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Float {
@@ -126,6 +178,7 @@ class PlacesRepository(
 
     companion object {
         private const val MAX_RESULTS = 60
+        private const val MAX_SUGGESTIONS = 8
         private const val DEDUPE_METERS = 40f
         private const val USER_AGENT = "Hush/1.1 (Android; +https://github.com/Gailanimesh/personal-projects)"
 
@@ -134,7 +187,8 @@ class PlacesRepository(
             val (primary, fallback) = providersFor(
                 olaKey = BuildConfig.OLA_MAPS_API_KEY,
                 olaHttp = UrlConnectionHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000, userAgent = USER_AGENT),
-                osmHttp = UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 30_000, userAgent = USER_AGENT)
+                // Overpass may take most of its 55 s query timeout before answering.
+                osmHttp = UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 60_000, userAgent = USER_AGENT)
             )
             return PlacesRepository(
                 primary = primary,

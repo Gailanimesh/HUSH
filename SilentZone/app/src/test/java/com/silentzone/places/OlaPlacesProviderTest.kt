@@ -166,6 +166,61 @@ class OlaPlacesProviderTest {
     }
 
     @Test
+    fun placeholderPointsAreDroppedWithinThirtyMetres() = runTest {
+        // Junk records sit a few metres off the placeholder, not exactly on it.
+        val json = JSONObject(fixture("ola_nearby_worship.json"))
+        val predictions = json.getJSONArray("predictions")
+        predictions.getJSONObject(0).getJSONObject("geometry").getJSONObject("location")
+            .put("lat", 12.97152).put("lng", 77.59448) // ~3 m from 12.9715,77.5945
+        predictions.getJSONObject(1).getJSONObject("geometry").getJSONObject("location")
+            .put("lat", 12.9724).put("lng", 77.5945) // ~100 m north of it
+        val (p, _) = provider(HttpResponse(200, json.toString()))
+        val res = p.nearby(center, 1500, worship)
+        assertEquals(5, res.size)
+        assertTrue(res.none { it.id == "ola:ola-platform:5000213883645" })
+        assertEquals(12.9724, res.first { it.id == "ola:ola-platform:5000063668974" }.latitude, 1e-9)
+    }
+
+    @Test
+    fun namesAreEntityDecoded() = runTest {
+        val nearbyJson = JSONObject(fixture("ola_nearby_worship.json"))
+        nearbyJson.getJSONArray("predictions").getJSONObject(0).getJSONObject("structured_formatting")
+            .put("main_text", "A &amp; B")
+            .put("secondary_text", "1 Main Rd, Lavelle &amp; Co Road, Bengaluru, Karnataka, 560001, India")
+        val autocompleteJson = JSONObject(fixture("ola_autocomplete.json"))
+        autocompleteJson.getJSONArray("predictions").getJSONObject(0).getJSONObject("structured_formatting")
+            .put("main_text", "A &amp; B")
+            .put("secondary_text", "St. Mary&#39;s Road, Bengaluru")
+        val reverseJson = JSONObject(fixture("ola_reverse.json"))
+        reverseJson.getJSONArray("results").getJSONObject(0).put("name", "A &amp; B")
+        val (p, _) = provider(
+            HttpResponse(200, nearbyJson.toString()),
+            HttpResponse(200, autocompleteJson.toString()),
+            HttpResponse(200, reverseJson.toString())
+        )
+
+        val place = p.nearby(center, 1500, worship).first { it.id == "ola:ola-platform:5000213883645" }
+        assertEquals("A & B", place.name)
+        assertEquals("Lavelle & Co Road, Bengaluru", place.area)
+
+        val suggestion = p.suggest("st mary", center).first()
+        assertEquals("A & B", suggestion.primary)
+        assertEquals("St. Mary's Road, Bengaluru", suggestion.secondary)
+
+        assertEquals("A & B", p.placeAt(GeoPoint(12.9837, 77.6046))!!.name)
+    }
+
+    @Test
+    fun areasDropRepeatedPlaceNames() = runTest {
+        val json = JSONObject(fixture("ola_nearby_worship.json"))
+        json.getJSONArray("predictions").getJSONObject(0).getJSONObject("structured_formatting")
+            .put("secondary_text", "41, Bowring Hospital Rd, Shivajinagar, Shivaji Nagar, Karnataka, 560001, India")
+        val (p, _) = provider(HttpResponse(200, json.toString()))
+        val place = p.nearby(center, 1500, worship).first { it.id == "ola:ola-platform:5000213883645" }
+        assertEquals("Shivajinagar", place.area)
+    }
+
+    @Test
     fun zeroResultsIsEmpty() = runTest {
         val body = """{"predictions":[],"info_messages":[],"error_message":"","status":"zero_results"}"""
         val (p, _) = provider(HttpResponse(200, body))

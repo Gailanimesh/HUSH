@@ -15,9 +15,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -131,7 +133,11 @@ class PlacesRepositoryTest {
             onNearby = { throw PlacesException(PlacesException.Kind.OFFLINE) },
             onSuggest = { throw PlacesException(PlacesException.Kind.OFFLINE) }
         )
-        val fallback = FakeProvider("osm", onNearby = { listOf(place("o1", "Osm", 12.001)) })
+        val fallback = FakeProvider(
+            "osm",
+            onNearby = { listOf(place("o1", "Osm", 12.001)) },
+            onSuggest = { throw PlacesException(PlacesException.Kind.OFFLINE) }
+        )
         val repo = newRepo(primary, fallback)
         try {
             repo.nearby(center, 1000, setOf("x")).toList()
@@ -139,13 +145,118 @@ class PlacesRepositoryTest {
         } catch (e: PlacesException) {
             assertEquals(PlacesException.Kind.OFFLINE, e.kind)
         }
+        assertEquals(0, fallback.calls)
+        // Suggestions ask both providers at once under Ola (no retry): offline on both stays offline.
         try {
             repo.suggest("q", null)
             fail("expected exception")
         } catch (e: PlacesException) {
             assertEquals(PlacesException.Kind.OFFLINE, e.kind)
         }
-        assertEquals(0, fallback.calls)
+    }
+
+    // Degrees of latitude per kilometre, near enough for ordering.
+    private fun kmNorth(km: Double) = 12.0 + km / 111.0
+
+    private fun located(id: String, name: String, km: Double, lng: Double = 77.0) =
+        Suggestion(id, name, null, kmNorth(km), lng)
+
+    @Test
+    fun suggestMergesOlaAndPhotonWhenOlaIsPrimary() = runTest {
+        val a = located("ola:A", "Maison DU Brownie & Cheese Cake Pvt Ltd", 2.9)
+        val b = located("ola:B", "Hudson Memorial Church", 9.8)
+        val c = located("osm:C", "St. Mary's Basilica", 1.8)
+        // Photon's copy of A, ~5 m from Ola's.
+        val aCopy = Suggestion("osm:A", "Maison DU Brownie And Cheese Cake", null, kmNorth(2.9) + 0.00005, 77.0)
+        val ok = newRepo(
+            FakeProvider("ola", onSuggest = { listOf(a, b) }),
+            FakeProvider("osm", onSuggest = { listOf(c, aCopy) })
+        )
+        assertEquals(listOf("osm:C", "ola:A", "ola:B"), ok.suggest("q", center).map { it.id })
+
+        val olaDown = newRepo(
+            FakeProvider("ola", onSuggest = { throw PlacesException(PlacesException.Kind.QUOTA) }),
+            FakeProvider("osm", onSuggest = { listOf(c, aCopy) })
+        )
+        assertEquals(listOf("osm:C", "osm:A"), olaDown.suggest("q", center).map { it.id })
+
+        val photonDown = newRepo(
+            FakeProvider("ola", onSuggest = { listOf(b, a) }),
+            FakeProvider("osm", onSuggest = { throw PlacesException(PlacesException.Kind.UNAVAILABLE) })
+        )
+        assertEquals(listOf("ola:A", "ola:B"), photonDown.suggest("q", center).map { it.id })
+
+        val olaError = PlacesException(PlacesException.Kind.QUOTA, "ola")
+        val bothDown = newRepo(
+            FakeProvider("ola", onSuggest = { throw olaError }),
+            FakeProvider("osm", onSuggest = { throw PlacesException(PlacesException.Kind.UNAVAILABLE, "osm") })
+        )
+        try {
+            bothDown.suggest("q", center)
+            fail("expected exception")
+        } catch (e: PlacesException) {
+            assertSame(olaError, e)
+        }
+    }
+
+    @Test
+    fun mergedSuggestionsPutUnlocatedLastAndCapAtEight() = runTest {
+        val ola = listOf(
+            Suggestion("ola:noloc", "Somewhere Without A Pin", null, null, null),
+            located("ola:far", "Far Temple", 5.0),
+            located("ola:twin", "Corner Bakery", 3.0)
+        )
+        val photon = listOf(
+            Suggestion("osm:noloc", "Another Unpinned Place", null, null, null),
+            // Same name as Ola's twin but no coordinates: names alone decide, exactly.
+            Suggestion("osm:twin", "Corner Bakery", null, null, null),
+            // Similar but not the same name, and no coordinates: kept.
+            Suggestion("osm:bakery", "Corner Bakery Express", null, null, null)
+        ) + (1..6).map { located("osm:n$it", "Place $it", it * 0.1) }
+        val repo = newRepo(FakeProvider("ola", onSuggest = { ola }), FakeProvider("osm", onSuggest = { photon }))
+        assertEquals(
+            listOf("osm:n1", "osm:n2", "osm:n3", "osm:n4", "osm:n5", "osm:n6", "ola:twin", "ola:far"),
+            repo.suggest("q", center).map { it.id }
+        )
+        val fewer = newRepo(
+            FakeProvider("ola", onSuggest = { ola }),
+            FakeProvider("osm", onSuggest = { photon.take(3) })
+        )
+        assertEquals(
+            listOf("ola:twin", "ola:far", "ola:noloc", "osm:noloc", "osm:bakery"),
+            fewer.suggest("q", center).map { it.id }
+        )
+    }
+
+    @Test
+    fun mergedSuggestionsAskBothProvidersAtOnce() = runTest {
+        val repo = newRepo(
+            FakeProvider("ola", onSuggest = { delay(1_000); listOf(located("ola:1", "One", 1.0)) }),
+            FakeProvider("osm", onSuggest = { delay(1_000); listOf(located("osm:2", "Two", 2.0)) })
+        )
+        assertEquals(listOf("ola:1", "osm:2"), repo.suggest("q", center).map { it.id })
+        assertEquals(1_000, currentTime)
+    }
+
+    @Test
+    fun suggestWithoutOlaKeepsProviderOrder() = runTest {
+        val list = (1..10).map { located("osm:$it", "Place $it", 10.0 - it) }
+        val repo = newRepo(FakeProvider("osm", onSuggest = { list }), null)
+        assertEquals(list, repo.suggest("q", center))
+    }
+
+    @Test
+    fun nearbyDedupesSameVenueVariants() = runTest {
+        // Two names for one café, filed under two categories, ~10 m apart.
+        val provider = FakeProvider("ola", onNearby = { category ->
+            if (category == "cafe") {
+                listOf(place("ola:far", "Maison DU Brownie & Cheese Cake Pvt Ltd", 12.0010 + 0.00009))
+            } else {
+                listOf(place("ola:near", "Maison DU Brownie And Cheese Cake", 12.0010).copy(category = "office"))
+            }
+        })
+        val last = newRepo(provider, null).nearby(center, 1000, linkedSetOf("cafe", "office")).toList().last()
+        assertEquals(listOf("ola:near"), last.map { it.id })
     }
 
     @Test

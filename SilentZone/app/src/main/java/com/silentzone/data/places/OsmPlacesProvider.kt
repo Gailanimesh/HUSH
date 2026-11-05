@@ -1,18 +1,35 @@
 package com.silentzone.data.places
 
+import java.math.BigDecimal
 import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Free fallback provider: Overpass for nearby places, Photon for suggestions and reverse lookup. */
+/**
+ * Free fallback provider: Overpass for nearby places, Photon for suggestions and reverse lookup.
+ *
+ * Public Overpass servers take 35–40 s for one category around Bangalore, so [nearby] does not
+ * query per category: the first call for an area fetches every Hush category in one query, and
+ * the calls for the other categories share that request (or its result, for [CACHE_MILLIS]).
+ * Failures are not kept: the next call asks again.
+ */
 class OsmPlacesProvider(
     private val http: HttpClient,
     private val overpassMirrors: List<String> = listOf(
         "https://overpass-api.de/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter"
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
     ),
-    private val photonBase: String = "https://photon.komoot.io"
+    private val photonBase: String = "https://photon.komoot.io",
+    /** Milliseconds on a clock that only moves forward; injectable for tests. */
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 }
 ) : PlacesProvider {
 
     override val id: String = "osm"
@@ -21,14 +38,62 @@ class OsmPlacesProvider(
     @Volatile
     private var suggestionTypes: Map<String, String> = emptyMap()
 
+    /** An Overpass area: the centre in units of 0.0001° (about 11 m) and the radius. */
+    private data class Area(val latE4: Long, val lngE4: Long, val radiusMeters: Int)
+
+    private class Fetched(val places: List<Place>, val atMillis: Long)
+
+    private val areaLock = Mutex()
+    private val fetched = HashMap<Area, Fetched>()
+    private val inFlight = HashMap<Area, CompletableDeferred<List<Place>>>()
+
     override suspend fun nearby(center: GeoPoint, radiusMeters: Int, category: String): List<Place> {
-        val query = buildQuery(center, radiusMeters, category)
-        val elements = fetchElements(query)
-        val places = ArrayList<Place>()
-        for (i in 0 until elements.length()) {
-            toPlace(elements.optJSONObject(i) ?: continue, category)?.let { places += it }
+        if (PlaceCategories.osmSelectors(category).isEmpty()) return emptyList()
+        val area = Area(Math.round(center.latitude * 1e4), Math.round(center.longitude * 1e4), radiusMeters)
+        return placesIn(area).filter { it.category == category }
+    }
+
+    /** Every Hush place in [area]: cached, shared with a request already running, or fetched now. */
+    private suspend fun placesIn(area: Area): List<Place> {
+        while (true) {
+            var owned: CompletableDeferred<List<Place>>? = null
+            val pending = areaLock.withLock {
+                val cached = fetched[area]
+                if (cached != null && now() - cached.atMillis in 0 until CACHE_MILLIS) return cached.places
+                inFlight[area] ?: CompletableDeferred<List<Place>>().also {
+                    inFlight[area] = it
+                    owned = it
+                }
+            }
+            val request = owned
+            if (request == null) {
+                try {
+                    return pending.await()
+                } catch (e: CancellationException) {
+                    // The caller that ran the request was cancelled. Unless this one was too, ask again.
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            val outcome = try {
+                Result.success(parsePlaces(fetchElements(buildQuery(area))))
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+            // Always runs, even for a cancelled caller, so that no one waits on the request forever.
+            withContext(NonCancellable) {
+                areaLock.withLock {
+                    inFlight.remove(area)
+                    outcome.onSuccess { places ->
+                        val at = now()
+                        fetched.values.removeAll { at - it.atMillis !in 0 until CACHE_MILLIS }
+                        fetched[area] = Fetched(places, at)
+                    }
+                }
+                outcome.fold({ request.complete(it) }, { request.completeExceptionally(it) })
+            }
+            return outcome.getOrThrow()
         }
-        return places
     }
 
     override suspend fun suggest(query: String, near: GeoPoint?): List<Suggestion> {
@@ -67,7 +132,7 @@ class OsmPlacesProvider(
             name = suggestion.primary,
             category = null,
             typeLabel = suggestionTypes[suggestion.id] ?: "Place",
-            area = suggestion.secondary,
+            area = PlaceText.cleanArea(suggestion.secondary),
             latitude = lat,
             longitude = lon
         )
@@ -94,12 +159,23 @@ class OsmPlacesProvider(
         return null
     }
 
-    private fun buildQuery(center: GeoPoint, radius: Int, category: String): String {
-        val around = "(around:$radius,${center.latitude},${center.longitude})"
-        val body = PlaceCategories.osmSelectors(category).joinToString("") { sel ->
+    /** One query for every Hush category in [area]. */
+    private fun buildQuery(area: Area): String {
+        val around = "(around:${area.radiusMeters},${degrees(area.latE4)},${degrees(area.lngE4)})"
+        val body = ALL_SELECTORS.joinToString("") { sel ->
             "node$sel$around;way$sel$around;relation$sel$around;"
         }
-        return "[out:json][timeout:25];($body);out center tags;"
+        return "[out:json][timeout:$QUERY_TIMEOUT_SECONDS];($body);out center tags;"
+    }
+
+    private fun degrees(e4: Long): String = BigDecimal.valueOf(e4, 4).stripTrailingZeros().toPlainString()
+
+    private fun parsePlaces(elements: JSONArray): List<Place> {
+        val places = ArrayList<Place>(elements.length())
+        for (i in 0 until elements.length()) {
+            toPlace(elements.optJSONObject(i) ?: continue)?.let { places += it }
+        }
+        return places
     }
 
     private suspend fun fetchElements(query: String): JSONArray {
@@ -148,14 +224,13 @@ class OsmPlacesProvider(
         }
     }
 
-    private fun toPlace(el: JSONObject, requested: String): Place? {
+    private fun toPlace(el: JSONObject): Place? {
         val tagsJson = el.optJSONObject("tags") ?: return null
         val tags = HashMap<String, String>()
         tagsJson.keys().forEach { k -> tags[k] = tagsJson.optString(k) }
         val name = tags["name"]?.trim().orEmpty()
         if (name.isEmpty()) return null
         val match = PlaceCategories.fromOsmTags(tags) ?: return null
-        if (match.category != requested) return null
         val center = el.optJSONObject("center")
         val lat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: return null
         val lon = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: return null
@@ -167,7 +242,7 @@ class OsmPlacesProvider(
             name = name,
             category = match.category,
             typeLabel = match.typeLabel,
-            area = area,
+            area = PlaceText.cleanArea(area),
             latitude = lat,
             longitude = lon
         )
@@ -181,7 +256,7 @@ class OsmPlacesProvider(
             .map { props.optString(it).trim() }
             .filter { it.isNotEmpty() }
         val chosen = parts.ifEmpty { listOf(props.optString("state").trim()).filter { it.isNotEmpty() } }
-        return chosen.joinToString(", ").ifEmpty { null }
+        return PlaceText.cleanArea(chosen.joinToString(", "))
     }
 
     private fun humanise(value: String): String {
@@ -190,4 +265,12 @@ class OsmPlacesProvider(
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private companion object {
+        const val CACHE_MILLIS = 2 * 60 * 1000L
+        // Under the 60 s read timeout PlacesRepository gives the OSM client.
+        const val QUERY_TIMEOUT_SECONDS = 55
+        val ALL_SELECTORS: List<String> =
+            SmartCategoryManager.ALL_CATEGORIES.flatMap { PlaceCategories.osmSelectors(it) }.distinct()
+    }
 }

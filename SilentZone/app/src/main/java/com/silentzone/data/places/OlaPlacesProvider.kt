@@ -17,6 +17,7 @@ import org.json.JSONObject
  *   parked on placeholder points.
  * - `autocomplete` predictions carry `geometry.location`; `details` and `reverse-geocode` add
  *   `address_components`.
+ * - Names and addresses sometimes carry HTML entities ("Brownie &amp; Cheese Cake").
  *
  * The key travels as the `api_key` query parameter and never appears in exception messages.
  */
@@ -45,7 +46,7 @@ class OlaPlacesProvider(
         for (i in 0 until predictions.length()) {
             val p = predictions.optJSONObject(i) ?: continue
             val placeId = p.text("place_id") ?: continue
-            val name = p.optJSONObject("structured_formatting")?.text("main_text") ?: continue
+            val name = p.optJSONObject("structured_formatting")?.label("main_text") ?: continue
             val location = locationOf(p) ?: continue
             val match = PlaceCategories.fromOlaTypes(stringsOf(p.optJSONArray("types")), within = category)
                 ?: continue
@@ -54,7 +55,7 @@ class OlaPlacesProvider(
                 name = name,
                 category = match.category,
                 typeLabel = match.typeLabel,
-                area = areaFromAddress(p.optJSONObject("structured_formatting")?.text("secondary_text")),
+                area = areaFromAddress(p.optJSONObject("structured_formatting")?.label("secondary_text")),
                 latitude = location.latitude,
                 longitude = location.longitude
             )
@@ -74,8 +75,8 @@ class OlaPlacesProvider(
             val p = predictions.optJSONObject(i) ?: continue
             val placeId = p.text("place_id") ?: continue
             val formatting = p.optJSONObject("structured_formatting")
-            val primary = formatting?.text("main_text")
-                ?: p.text("description")?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
+            val primary = formatting?.label("main_text")
+                ?: p.label("description")?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
                 ?: continue
             val location = locationOf(p)
             val sid = PREFIX + placeId
@@ -83,7 +84,7 @@ class OlaPlacesProvider(
             out += Suggestion(
                 id = sid,
                 primary = primary,
-                secondary = formatting?.text("secondary_text"),
+                secondary = formatting?.label("secondary_text"),
                 latitude = location?.latitude,
                 longitude = location?.longitude
             )
@@ -154,7 +155,7 @@ class OlaPlacesProvider(
 
     /** A details `result` or one reverse-geocode result. */
     private fun placeFrom(r: JSONObject, fallbackName: String? = null): Place? {
-        val name = r.text("name") ?: fallbackName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val name = r.label("name") ?: fallbackName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val location = locationOf(r) ?: return null
         val types = stringsOf(r.optJSONArray("types"))
         val match = PlaceCategories.fromOlaTypes(types)
@@ -175,7 +176,10 @@ class OlaPlacesProvider(
         val lat = loc.optDouble("lat")
         val lng = loc.optDouble("lng")
         if (lat.isNaN() || lng.isNaN()) return null
-        if (PLACEHOLDER_POINTS.any { it.latitude == lat && it.longitude == lng }) return null
+        // Junk records sit a few metres off the placeholder, not exactly on it.
+        if (PLACEHOLDER_POINTS.any { PlaceText.metersBetween(it.latitude, it.longitude, lat, lng) < PLACEHOLDER_METERS }) {
+            return null
+        }
         return GeoPoint(lat, lng)
     }
 
@@ -185,11 +189,11 @@ class OlaPlacesProvider(
         val byType = HashMap<String, String>()
         for (i in 0 until components.length()) {
             val c = components.optJSONObject(i) ?: continue
-            val longName = c.text("long_name") ?: continue
+            val longName = c.label("long_name") ?: continue
             stringsOf(c.optJSONArray("types")).forEach { byType.putIfAbsent(it, longName) }
         }
         val local = (byType["sublocality"] ?: byType["neighborhood"])?.takeUnless { it.equals(name, ignoreCase = true) }
-        return listOfNotNull(local, byType["locality"]).distinct().joinToString(", ").ifEmpty { null }
+        return PlaceText.cleanArea(listOfNotNull(local, byType["locality"]).joinToString(", "))
     }
 
     /**
@@ -203,7 +207,7 @@ class OlaPlacesProvider(
             parts.removeAt(parts.lastIndex)
         }
         if (parts.size >= 3) parts.removeAt(parts.lastIndex) // the state
-        return parts.takeLast(2).joinToString(", ").ifEmpty { null }
+        return PlaceText.cleanArea(parts.takeLast(2).joinToString(", "))
     }
 
     private fun labelFor(types: List<String>): String {
@@ -220,6 +224,10 @@ class OlaPlacesProvider(
 
     private fun JSONObject.text(key: String): String? =
         if (isNull(key)) null else optString(key).trim().takeIf { it.isNotEmpty() }
+
+    /** Display text: [text] with the HTML entities Ola leaves in names ("&amp;") decoded. */
+    private fun JSONObject.label(key: String): String? =
+        text(key)?.let { PlaceText.decodeEntities(it).trim() }?.takeIf { it.isNotEmpty() }
 
     private fun latLng(p: GeoPoint) = "${plain(p.latitude)},${plain(p.longitude)}"
 
@@ -238,7 +246,9 @@ class OlaPlacesProvider(
         )
 
         // Points Ola parks badly geocoded Bangalore records on (seen live: "ISKCON Temple",
-        // "Madhapur Ganesh Temple", traders and people's names, each with a filler address).
+        // "Madhapur Ganesh Temple", traders and people's names, each with a filler address),
+        // and how close to one a record must be to count as parked there.
         val PLACEHOLDER_POINTS = listOf(GeoPoint(12.9715, 77.5945), GeoPoint(12.971599, 77.594563))
+        const val PLACEHOLDER_METERS = 30.0
     }
 }
