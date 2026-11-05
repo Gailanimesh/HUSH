@@ -211,13 +211,41 @@ class OlaPlacesProviderTest {
     }
 
     @Test
+    fun suggestDropsPredictionsParkedOnPlaceholderPoints() = runTest {
+        // A parked record would otherwise survive without coordinates and, by name, hide
+        // Photon's correctly placed copy of the same venue.
+        val json = JSONObject(fixture("ola_autocomplete.json"))
+        val predictions = json.getJSONArray("predictions")
+        predictions.getJSONObject(0).getJSONObject("geometry").getJSONObject("location")
+            .put("lat", 12.97152).put("lng", 77.59448) // ~3 m from 12.9715,77.5945
+        predictions.getJSONObject(1).remove("geometry") // no coordinates at all: still offered
+        val (p, _) = provider(HttpResponse(200, json.toString()))
+        val s = p.suggest("st mary", center)
+        assertEquals(4, s.size)
+        assertTrue(s.none { it.id == "ola:ola-platform:5000221909285" })
+        val unlocated = s.first { it.id == "ola:ola-platform:5000036260191" }
+        assertNull(unlocated.latitude)
+        assertNull(unlocated.longitude)
+    }
+
+    @Test
+    fun areaDropsRepeatedPartsBeforePickingTheLastTwo() = runTest {
+        val json = JSONObject(fixture("ola_nearby_worship.json"))
+        json.getJSONArray("predictions").getJSONObject(0).getJSONObject("structured_formatting")
+            .put("secondary_text", "12, MG Road, Shivajinagar, Bengaluru, Bengaluru, Karnataka, 560001, India")
+        val (p, _) = provider(HttpResponse(200, json.toString()))
+        val place = p.nearby(center, 1500, worship).first { it.id == "ola:ola-platform:5000213883645" }
+        assertEquals("Shivajinagar, Bengaluru", place.area)
+    }
+
+    @Test
     fun areasDropRepeatedPlaceNames() = runTest {
         val json = JSONObject(fixture("ola_nearby_worship.json"))
         json.getJSONArray("predictions").getJSONObject(0).getJSONObject("structured_formatting")
-            .put("secondary_text", "41, Bowring Hospital Rd, Shivajinagar, Shivaji Nagar, Karnataka, 560001, India")
+            .put("secondary_text", "41, Bowring Hospital Rd, Shivajinagar, Shivaji Nagar, Bengaluru, Karnataka, 560001, India")
         val (p, _) = provider(HttpResponse(200, json.toString()))
         val place = p.nearby(center, 1500, worship).first { it.id == "ola:ola-platform:5000213883645" }
-        assertEquals("Shivajinagar", place.area)
+        assertEquals("Shivajinagar, Bengaluru", place.area)
     }
 
     @Test

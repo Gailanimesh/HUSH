@@ -110,12 +110,19 @@ class PlacesRepository(
         }
 
     /**
-     * Drops later copies of a venue (so Ola's record wins over Photon's), then sorts by distance
-     * from [near]; suggestions without coordinates follow in provider order.
+     * Drops later copies of a venue (so Ola's record wins over Photon's) unless only the later
+     * copy has coordinates, then sorts by distance from [near]; suggestions without coordinates
+     * follow in provider order.
      */
     private fun mergeSuggestions(all: List<Suggestion>, near: GeoPoint?): List<Suggestion> {
         val unique = ArrayList<Suggestion>(all.size)
-        for (s in all) if (unique.none { PlaceText.sameVenue(it, s) }) unique += s
+        for (s in all) {
+            val copy = unique.indexOfFirst { PlaceText.sameVenue(it, s) }
+            when {
+                copy < 0 -> unique += s
+                !unique[copy].isLocated() && s.isLocated() -> unique[copy] = s
+            }
+        }
         val distances = unique.map { s ->
             val lat = s.latitude
             val lng = s.longitude
@@ -125,6 +132,8 @@ class PlacesRepository(
         val unlocated = unique.indices.filter { distances[it] == null }
         return (located + unlocated).take(MAX_SUGGESTIONS).map { unique[it] }
     }
+
+    private fun Suggestion.isLocated() = latitude != null && longitude != null
 
     private class Entry(val place: Place, val normalizedName: String, val nameTokens: Set<String>)
 
@@ -188,7 +197,9 @@ class PlacesRepository(
                 olaKey = BuildConfig.OLA_MAPS_API_KEY,
                 olaHttp = UrlConnectionHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000, userAgent = USER_AGENT),
                 // Overpass may take most of its 55 s query timeout before answering.
-                osmHttp = UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 60_000, userAgent = USER_AGENT)
+                overpassHttp = UrlConnectionHttpClient(connectTimeoutMs = 10_000, readTimeoutMs = 60_000, userAgent = USER_AGENT),
+                // Ola's limits: under Ola every suggestion waits for Photon as well.
+                photonHttp = UrlConnectionHttpClient(connectTimeoutMs = 5_000, readTimeoutMs = 10_000, userAgent = USER_AGENT)
             )
             return PlacesRepository(
                 primary = primary,
@@ -201,9 +212,10 @@ class PlacesRepository(
         internal fun providersFor(
             olaKey: String,
             olaHttp: HttpClient,
-            osmHttp: HttpClient
+            overpassHttp: HttpClient,
+            photonHttp: HttpClient
         ): Pair<PlacesProvider, PlacesProvider?> {
-            val osm = OsmPlacesProvider(osmHttp)
+            val osm = OsmPlacesProvider(overpassHttp, photonHttp = photonHttp)
             return if (olaKey.isNotBlank()) OlaPlacesProvider(olaHttp, olaKey.trim()) to osm else osm to null
         }
     }

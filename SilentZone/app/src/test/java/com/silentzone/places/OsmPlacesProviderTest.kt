@@ -18,12 +18,15 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -171,8 +174,49 @@ class OsmPlacesProviderTest {
         runCurrent()
         val second = async { p.nearby(center, 1500, theater) }
         runCurrent()
+        // The second caller joined the first one's request rather than sending its own.
+        assertEquals(1, http.forms.size)
         first.cancel()
         assertEquals(listOf("osm:node/2"), second.await().map { it.id })
+        assertEquals(2, http.forms.size)
+    }
+
+    @Test
+    fun waitersShareTheOwnersFailure() = runTest {
+        val http = FakeHttp(mutableListOf(HttpResponse(504, "")), latencyMs = 1_000)
+        val p = OsmPlacesProvider(http, listOf("https://m1"))
+        val failures = listOf(worship, theater, cafe)
+            .map { category -> async { runCatching { p.nearby(center, 1500, category) }.exceptionOrNull() } }
+            .awaitAll()
+        assertEquals(1, http.forms.size)
+        val first = failures[0] as PlacesException
+        assertEquals(PlacesException.Kind.UNAVAILABLE, first.kind)
+        failures.forEach { assertSame(first, it) }
+    }
+
+    @Test
+    fun photonAndOverpassUseTheirOwnClients() = runTest {
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val photon = FakeHttp(
+            mutableListOf(HttpResponse(200, fixture("photon_search.json")), HttpResponse(200, fixture("photon_reverse.json")))
+        )
+        val p = OsmPlacesProvider(overpass, listOf("https://m1"), photonHttp = photon)
+        p.nearby(center, 1500, worship)
+        p.suggest("st mary", center)
+        p.placeAt(center)
+        assertEquals(listOf("https://m1"), overpass.urls)
+        assertEquals(2, photon.urls.size)
+        assertTrue(photon.urls.all { it.startsWith("https://photon.komoot.io/") })
+    }
+
+    @Test
+    fun cacheClockCountsDeepSleep() = runTest {
+        // The default clock must keep running while the phone sleeps, or a result from hours ago
+        // would still count as two minutes old.
+        val (p, http) = provider(HttpResponse(200, mixed), HttpResponse(200, mixed))
+        p.nearby(center, 1500, worship)
+        ShadowSystemClock.simulateDeepSleep(Duration.ofMinutes(3))
+        p.nearby(center, 1500, theater)
         assertEquals(2, http.forms.size)
     }
 

@@ -229,6 +229,20 @@ class PlacesRepositoryTest {
     }
 
     @Test
+    fun aLocatedCopyReplacesAnUnlocatedOne() = runTest {
+        // Ola's copy has no coordinates; Photon's is placed. Only the placed one is usable.
+        val repo = newRepo(
+            FakeProvider("ola", onSuggest = {
+                listOf(Suggestion("ola:basilica", "St. Mary's Basilica", null, null, null), located("ola:far", "Far Temple", 5.0))
+            }),
+            FakeProvider("osm", onSuggest = {
+                listOf(located("osm:near", "Near Cafe", 1.0), located("osm:basilica", "St. Mary's Basilica", 1.8))
+            })
+        )
+        assertEquals(listOf("osm:near", "osm:basilica", "ola:far"), repo.suggest("q", center).map { it.id })
+    }
+
+    @Test
     fun mergedSuggestionsAskBothProvidersAtOnce() = runTest {
         val repo = newRepo(
             FakeProvider("ola", onSuggest = { delay(1_000); listOf(located("ola:1", "One", 1.0)) }),

@@ -78,7 +78,10 @@ class OlaPlacesProvider(
             val primary = formatting?.label("main_text")
                 ?: p.label("description")?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
                 ?: continue
-            val location = locationOf(p)
+            // A record parked on a placeholder is junk; offered without coordinates, its name
+            // would also hide Photon's correctly placed copy. A record with no geometry stays.
+            val location = coordinatesOf(p)
+            if (location != null && isPlaceholder(location)) continue
             val sid = PREFIX + placeId
             types[sid] = stringsOf(p.optJSONArray("types"))
             out += Suggestion(
@@ -171,17 +174,20 @@ class OlaPlacesProvider(
         )
     }
 
-    private fun locationOf(obj: JSONObject): GeoPoint? {
+    /** The record's coordinates, or null when it has none or they sit on a placeholder point. */
+    private fun locationOf(obj: JSONObject): GeoPoint? = coordinatesOf(obj)?.takeUnless(::isPlaceholder)
+
+    private fun coordinatesOf(obj: JSONObject): GeoPoint? {
         val loc = obj.optJSONObject("geometry")?.optJSONObject("location") ?: return null
         val lat = loc.optDouble("lat")
         val lng = loc.optDouble("lng")
         if (lat.isNaN() || lng.isNaN()) return null
-        // Junk records sit a few metres off the placeholder, not exactly on it.
-        if (PLACEHOLDER_POINTS.any { PlaceText.metersBetween(it.latitude, it.longitude, lat, lng) < PLACEHOLDER_METERS }) {
-            return null
-        }
         return GeoPoint(lat, lng)
     }
+
+    // Junk records sit a few metres off the placeholder, not exactly on it.
+    private fun isPlaceholder(p: GeoPoint): Boolean =
+        PLACEHOLDER_POINTS.any { PlaceText.metersBetween(it.latitude, it.longitude, p.latitude, p.longitude) < PLACEHOLDER_METERS }
 
     /** "Sublocality, City" from address components, e.g. "Shivaji Nagar, Bengaluru". */
     private fun areaFromComponents(components: JSONArray?, name: String): String? {
@@ -201,13 +207,13 @@ class OlaPlacesProvider(
      * (the state sometimes carries the PIN: "Karnataka 560018").
      */
     private fun areaFromAddress(address: String?): String? {
-        val parts = address?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toMutableList()
-            ?: return null
+        // Repeats go first, so "..., Shivajinagar, Bengaluru, Bengaluru, Karnataka" keeps both places.
+        val parts = PlaceText.areaParts(address).toMutableList()
         while (parts.isNotEmpty() && (parts.last().equals("India", ignoreCase = true) || PIN.matches(parts.last()))) {
             parts.removeAt(parts.lastIndex)
         }
         if (parts.size >= 3) parts.removeAt(parts.lastIndex) // the state
-        return PlaceText.cleanArea(parts.takeLast(2).joinToString(", "))
+        return parts.takeLast(2).joinToString(", ").ifEmpty { null }
     }
 
     private fun labelFor(types: List<String>): String {

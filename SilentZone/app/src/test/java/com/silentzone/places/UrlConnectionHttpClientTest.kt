@@ -2,6 +2,11 @@ package com.silentzone.places
 
 import com.silentzone.data.places.PlacesException
 import com.silentzone.data.places.UrlConnectionHttpClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -129,6 +134,52 @@ class UrlConnectionHttpClientTest {
         val response = client.get("$base/missing")
         assertEquals(404, response.code)
         assertEquals("nope", response.body)
+    }
+
+    @Test
+    fun cancellingACallDisconnectsPromptly() = runBlocking {
+        // A server that accepts and never answers: without a disconnect on cancel, the call
+        // would sit out the whole 10 s read timeout.
+        val silent = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val held = java.util.Collections.synchronizedList(mutableListOf<Socket>())
+        thread(isDaemon = true) {
+            while (!silent.isClosed) {
+                try {
+                    held += silent.accept()
+                } catch (_: Exception) {
+                    // closed below
+                }
+            }
+        }
+        val slow = UrlConnectionHttpClient(2_000, 10_000, "HushTest/1.0")
+        val url = "http://127.0.0.1:${silent.localPort}/never"
+        try {
+            val calls: List<Pair<String, suspend () -> Unit>> = listOf(
+                "GET" to { slow.get(url) },
+                "POST" to { slow.postForm(url, mapOf("data" to "x")) }
+            )
+            for ((name, call) in calls) {
+                var thrown: Throwable? = null
+                val job = launch(Dispatchers.Default) {
+                    try {
+                        call()
+                    } catch (e: Throwable) {
+                        thrown = e
+                        throw e
+                    }
+                }
+                delay(200)
+                val cancelledAt = System.nanoTime()
+                job.cancel()
+                job.join()
+                val tookMs = (System.nanoTime() - cancelledAt) / 1_000_000
+                assertTrue("$name took $tookMs ms after cancel", tookMs < 2_000)
+                assertTrue("$name threw $thrown", thrown is CancellationException)
+            }
+        } finally {
+            silent.close()
+            synchronized(held) { held.forEach { runCatching { it.close() } } }
+        }
     }
 
     @Test

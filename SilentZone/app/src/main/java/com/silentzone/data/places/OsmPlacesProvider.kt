@@ -1,5 +1,6 @@
 package com.silentzone.data.places
 
+import android.os.SystemClock
 import java.math.BigDecimal
 import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
@@ -20,16 +21,24 @@ import org.json.JSONObject
  * query per category: the first call for an area fetches every Hush category in one query, and
  * the calls for the other categories share that request (or its result, for [CACHE_MILLIS]).
  * Failures are not kept: the next call asks again.
+ *
+ * Overpass and Photon get separate clients: Overpass needs a long read timeout, which a slow
+ * Photon must not get, since under Ola every suggestion waits for Photon as well.
  */
 class OsmPlacesProvider(
-    private val http: HttpClient,
+    private val overpassHttp: HttpClient,
     private val overpassMirrors: List<String> = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
     ),
     private val photonBase: String = "https://photon.komoot.io",
-    /** Milliseconds on a clock that only moves forward; injectable for tests. */
-    private val now: () -> Long = { System.nanoTime() / 1_000_000 }
+    /**
+     * Milliseconds on a clock that only moves forward and keeps counting through deep sleep
+     * (System.nanoTime stops then); injectable for tests.
+     */
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
+    /** Every Photon call (suggestions, reverse lookup) goes through this client. */
+    private val photonHttp: HttpClient = overpassHttp
 ) : PlacesProvider {
 
     override val id: String = "osm"
@@ -182,7 +191,7 @@ class OsmPlacesProvider(
         var sawQuota = false
         for (mirror in overpassMirrors) {
             try {
-                val resp = http.postForm(mirror, mapOf("data" to query))
+                val resp = overpassHttp.postForm(mirror, mapOf("data" to query))
                 if (resp.code == 429) sawQuota = true
                 if (resp.code !in 200..299) continue
                 val json = JSONObject(resp.body)
@@ -205,7 +214,7 @@ class OsmPlacesProvider(
 
     private suspend fun photonFeatures(url: String): JSONArray {
         val resp = try {
-            http.get(url)
+            photonHttp.get(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: PlacesException) {

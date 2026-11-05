@@ -41,14 +41,15 @@ object PlaceText {
      * Drops repeated parts of an area line, keeping the first: parts equal once lower-cased and
      * stripped of spaces are one place ("Shivajinagar, Shivaji Nagar, Bengaluru" -> "Shivajinagar, Bengaluru").
      */
-    fun cleanArea(area: String?): String? {
-        if (area == null) return null
+    fun cleanArea(area: String?): String? = areaParts(area).joinToString(", ").ifEmpty { null }
+
+    /** The comma-separated parts of an area line, trimmed, without empty or repeated parts (see [cleanArea]). */
+    internal fun areaParts(area: String?): List<String> {
+        if (area == null) return emptyList()
         val seen = HashSet<String>()
         return area.split(',')
             .map { it.trim() }
             .filter { it.isNotEmpty() && seen.add(it.lowercase(Locale.ROOT).replace(SPACES, "")) }
-            .joinToString(", ")
-            .ifEmpty { null }
     }
 
     /**
