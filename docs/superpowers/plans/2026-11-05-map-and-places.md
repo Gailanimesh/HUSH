@@ -370,3 +370,61 @@ Added after emulator checks with and without an Ola key. Spec overrides are reco
 - [ ] **Step 4: Run** — expected PASS; full `testDebugUnitTest assembleDebug` green.
 
 - [ ] **Step 5: Commit** — `git commit -m "Keep the picker clear of system bars; trust tapped names"`
+
+---
+
+### Task 11: Fast free Nearby (Photon first, Overpass as backup)
+
+Measured 2026-11-05 at Indiranagar (12.9719, 77.6412), 1 km:
+- **Overpass, all categories in one query:** 39 s and 370 elements on overpass-api.de. An immediate second query got HTTP 502 "server at capacity"; maps.mail.ru returned 504 both times.
+- **Photon `/reverse` with `osm_tag` filters:** about 1 s per category, results sorted by distance.
+  - `radius` (km, decimals such as 0.3 work) is respected, and `limit` goes up to 50.
+  - Repeated `osm_tag` parameters are OR'ed, and key-only filters (`osm_tag=office`) work.
+  - Feature properties: `name`, `osm_type`, `osm_id`, `osm_key`, `osm_value`, `street`, `locality`, `city`, `county`, `state`, `postcode`, `country`.
+
+Ruling R23 in the ledger overrides spec section 4.4 for the free path: Photon first, with the shared Overpass query from Task 9 as the backup.
+
+**Files:**
+- Modify: `data/places/PlaceCategories.kt`, `data/places/OsmPlacesProvider.kt`
+- Test: `OsmPlacesProviderTest.kt`, `PlaceCategoriesTest.kt` (or wherever the category tables are tested), new fixtures `photon_reverse_*.json` (hand-made, no key, real-looking Bengaluru data)
+
+**Interfaces:**
+- Consumes the Photon HTTP client from the Task 9 fix round (5 s connect / 10 s read) and the shared Overpass `placesIn` from Task 9.
+- Produces `PlaceCategories.photonTags(category): List<String>`. `PlacesProvider` is unchanged.
+
+- [ ] **Step 1: Write failing tests.**
+  - `PlaceCategories.photonTags` equals, for each category:
+    - WORSHIP `amenity:place_of_worship`
+    - THEATER `amenity:cinema`, `amenity:theatre`
+    - LIBRARY `amenity:library`
+    - OFFICE `office`, `amenity:coworking_space`, `amenity:conference_centre`
+    - COLLEGE `amenity:college`, `amenity:university`, `amenity:school`
+    - HEALTHCARE `amenity:hospital`, `amenity:clinic`, `amenity:doctors`
+    - CAFE `amenity:cafe`
+
+    Every `SmartCategoryManager.ALL_CATEGORIES` entry has tags.
+  - `nearbyAsksPhotonReverseWithCategoryTags`:
+    - One GET to `https://photon.komoot.io/reverse` with `lat`, `lon`, `radius=1` for 1000 m and `radius=0.3` for 300 m (plain decimal, no exponent), `limit=50`, and one `osm_tag` per tag (URL-encoded).
+    - No Overpass request.
+  - `photonNearbyBuildsPlaces`:
+    - Places come from the fixture in Photon's order, with the requested category.
+    - `typeLabel` comes from `osm_key`/`osm_value` through the existing label rules.
+    - Area comes from the same cleaned Photon secondary text that suggestions use. `id` uses the same scheme as Photon suggestions.
+    - Unnamed features are dropped. Features farther than `radiusMeters` from the centre are dropped.
+  - `photonUnavailableFallsBackToSharedOverpassQuery`: Photon HTTP 5xx or a malformed body → the Task 9 shared Overpass query answers that category.
+  - `photonOfflineIsNotRetriedOnOverpass`: an offline Photon → `OFFLINE`, and no Overpass request.
+  - `photonEmptyResultDoesNotAskOverpass`: 200 with zero features → empty list, and no Overpass request.
+  - Update the Task 9 Overpass tests so they reach Overpass through the Photon-failure path. Do not weaken their assertions.
+
+- [ ] **Step 2: Run** — expected FAIL.
+
+- [ ] **Step 3: Implement.**
+  - `OsmPlacesProvider.nearby`:
+    - Call Photon reverse on the Photon client.
+    - On `PlacesException` `UNAVAILABLE` or `QUOTA`, use `placesIn` (the shared Overpass query) filtered to the category, as Task 9 does now.
+    - On `OFFLINE`, rethrow. Always rethrow `CancellationException`.
+  - Keep `RELEASE.md` accurate if it names the free Nearby source.
+
+- [ ] **Step 4: Run** — expected PASS; full `testDebugUnitTest assembleDebug` green.
+
+- [ ] **Step 5: Commit** — `git commit -m "Search nearby places through Photon first on the free path"`
