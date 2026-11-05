@@ -5,6 +5,7 @@ import com.silentzone.data.places.GeoPoint
 import com.silentzone.data.places.HttpClient
 import com.silentzone.data.places.HttpResponse
 import com.silentzone.data.places.OsmPlacesProvider
+import com.silentzone.data.places.Place
 import com.silentzone.data.places.PlaceCategories
 import com.silentzone.data.places.PlacesException
 import com.silentzone.data.places.SmartCategoryManager
@@ -38,14 +39,16 @@ class OsmPlacesProviderTest {
     private class FakeHttp(
         private val responses: MutableList<HttpResponse>,
         private val failure: Throwable? = null,
-        private val latencyMs: Long = 0
+        private val latencyMs: Long = 0,
+        /** The answer to every call once [responses] has run out. */
+        private val otherwise: HttpResponse? = null
     ) : HttpClient {
         val urls = mutableListOf<String>()
         val forms = mutableListOf<Map<String, String>>()
         override suspend fun get(url: String, headers: Map<String, String>): HttpResponse {
             urls += url
             failure?.let { throw it }
-            return responses.removeAt(0)
+            return next()
         }
         override suspend fun postForm(
             url: String,
@@ -56,15 +59,34 @@ class OsmPlacesProviderTest {
             forms += form
             if (latencyMs > 0) delay(latencyMs)
             failure?.let { throw it }
-            return responses.removeAt(0)
+            return next()
         }
+        private fun next(): HttpResponse =
+            if (responses.isNotEmpty()) responses.removeAt(0) else otherwise ?: error("no response queued")
     }
 
     private val center = GeoPoint(12.9716, 77.5946)
+    private val indiranagar = GeoPoint(12.9719, 77.6412)
 
-    private fun provider(vararg r: HttpResponse): Pair<OsmPlacesProvider, FakeHttp> {
+    private fun osm(
+        photon: FakeHttp,
+        overpass: FakeHttp = FakeHttp(mutableListOf()),
+        mirrors: List<String> = listOf("https://m1", "https://m2")
+    ) = OsmPlacesProvider(overpass, mirrors, photonHttp = photon)
+
+    /** A Photon answering every call with HTTP 503, so Nearby falls back to the shared Overpass query. */
+    private fun failingPhoton() = FakeHttp(mutableListOf(), otherwise = HttpResponse(503, ""))
+
+    /** Nearby through the Overpass backup: Photon is down and Overpass answers with [r] in order. */
+    private fun viaOverpass(vararg r: HttpResponse): Pair<OsmPlacesProvider, FakeHttp> {
         val http = FakeHttp(r.toMutableList())
-        return OsmPlacesProvider(http, listOf("https://m1", "https://m2")) to http
+        return osm(failingPhoton(), http) to http
+    }
+
+    /** Photon answers with [r] in order; Overpass has nothing queued. */
+    private fun photon(vararg r: HttpResponse): Pair<OsmPlacesProvider, FakeHttp> {
+        val http = FakeHttp(r.toMutableList())
+        return osm(http) to http
     }
 
     /** One element per category: a temple, a cinema and a café. */
@@ -74,13 +96,94 @@ class OsmPlacesProviderTest {
         {"type":"node","id":3,"lat":12.9741,"lon":77.5970,"tags":{"amenity":"cafe","name":"Corner Cafe"}}
     ]}"""
 
+    private val noFeatures = """{"type":"FeatureCollection","features":[]}"""
+
     private val worship = CategoryRule.CATEGORY_WORSHIP
     private val theater = CategoryRule.CATEGORY_THEATER
     private val cafe = CategoryRule.CATEGORY_CAFE
+    private val office = CategoryRule.CATEGORY_OFFICE
+    private val healthcare = CategoryRule.CATEGORY_HEALTHCARE
+
+    @Test
+    fun nearbyAsksPhotonReverseWithCategoryTags() = runTest {
+        val photon = FakeHttp(MutableList(3) { HttpResponse(200, noFeatures) })
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val p = osm(photon, overpass)
+        p.nearby(center, 1000, office)
+        p.nearby(center, 300, cafe)
+        p.nearby(center, 2500, worship)
+        assertEquals(
+            listOf(
+                "https://photon.komoot.io/reverse?lat=12.9716&lon=77.5946&radius=1&limit=50" +
+                    "&osm_tag=office&osm_tag=amenity%3Acoworking_space&osm_tag=amenity%3Aconference_centre",
+                "https://photon.komoot.io/reverse?lat=12.9716&lon=77.5946&radius=0.3&limit=50&osm_tag=amenity%3Acafe",
+                "https://photon.komoot.io/reverse?lat=12.9716&lon=77.5946&radius=2.5&limit=50" +
+                    "&osm_tag=amenity%3Aplace_of_worship"
+            ),
+            photon.urls
+        )
+        // GETs only, and nothing for Overpass.
+        assertTrue(photon.forms.isEmpty())
+        assertTrue(overpass.urls.isEmpty())
+    }
+
+    @Test
+    fun photonNearbyBuildsPlaces() = runTest {
+        val fixture = fixture("photon_reverse_healthcare.json")
+        val (p, _) = photon(HttpResponse(200, fixture), HttpResponse(200, fixture))
+        // In Photon's order; the unnamed clinic and Manipal Hospital (1.6 km away) are dropped.
+        assertEquals(
+            listOf(
+                Place("osm:n/4820117731", "Apollo Clinic", healthcare, "Clinic", "Bengaluru", 12.9700, 77.6408),
+                Place("osm:n/6203345518", "Dr. Murthy's Clinic", healthcare, "Doctor", "Karnataka", 12.9688, 77.6445),
+                Place("osm:w/118745329", "Chinmaya Mission Hospital", healthcare, "Hospital", "Bengaluru", 12.9781, 77.6380)
+            ),
+            p.nearby(indiranagar, 1000, healthcare)
+        )
+        // Chinmaya Mission Hospital is 770 m away.
+        assertEquals(
+            listOf("Apollo Clinic", "Dr. Murthy's Clinic"),
+            p.nearby(indiranagar, 600, healthcare).map { it.name }
+        )
+    }
+
+    @Test
+    fun photonUnavailableFallsBackToSharedOverpassQuery() = runTest {
+        val photon = FakeHttp(
+            mutableListOf(HttpResponse(503, ""), HttpResponse(200, "<html>Bad gateway"), HttpResponse(429, ""))
+        )
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val p = osm(photon, overpass)
+        assertEquals(listOf("osm:node/1"), p.nearby(center, 1500, worship).map { it.id })
+        assertEquals(listOf("osm:node/2"), p.nearby(center, 1500, theater).map { it.id })
+        assertEquals(listOf("osm:node/3"), p.nearby(center, 1500, cafe).map { it.id })
+        // Photon was asked first every time; one shared Overpass query answered all three.
+        assertEquals(3, photon.urls.size)
+        assertTrue(photon.urls.all { it.startsWith("https://photon.komoot.io/reverse?") })
+        assertEquals(1, overpass.forms.size)
+    }
+
+    @Test
+    fun photonOfflineIsNotRetriedOnOverpass() = runTest {
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val p = osm(FakeHttp(mutableListOf(), PlacesException(PlacesException.Kind.OFFLINE, "offline")), overpass)
+        assertEquals(PlacesException.Kind.OFFLINE, kindOf { p.nearby(center, 1500, worship) })
+        assertTrue(overpass.urls.isEmpty())
+    }
+
+    @Test
+    fun photonEmptyResultDoesNotAskOverpass() = runTest {
+        val photon = FakeHttp(mutableListOf(HttpResponse(200, noFeatures)))
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val p = osm(photon, overpass)
+        assertTrue(p.nearby(center, 1500, worship).isEmpty())
+        assertEquals(1, photon.urls.size)
+        assertTrue(overpass.urls.isEmpty())
+    }
 
     @Test
     fun nearbyBuildsOneQueryWithCategoryTagsAndRadius() = runTest {
-        val (p, http) = provider(HttpResponse(200, fixture("overpass_worship.json")))
+        val (p, http) = viaOverpass(HttpResponse(200, fixture("overpass_worship.json")))
         p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP)
         val q = http.forms.single().getValue("data")
         assertTrue(q.contains("[timeout:55]"))
@@ -91,7 +194,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun allCategoriesShareOneOverpassQuery() = runTest {
-        val (p, http) = provider(HttpResponse(200, mixed))
+        val (p, http) = viaOverpass(HttpResponse(200, mixed))
         val temples = p.nearby(center, 1500, worship)
         val cinemas = p.nearby(center, 1500, theater)
 
@@ -108,7 +211,7 @@ class OsmPlacesProviderTest {
     @Test
     fun concurrentCategoriesWaitForTheSameQuery() = runTest {
         val http = FakeHttp(mutableListOf(HttpResponse(200, mixed)), latencyMs = 1_000)
-        val p = OsmPlacesProvider(http, listOf("https://m1", "https://m2"))
+        val p = osm(failingPhoton(), http)
         val results = listOf(worship, theater, cafe)
             .map { category -> async { p.nearby(center, 1500, category) } }
             .awaitAll()
@@ -122,7 +225,7 @@ class OsmPlacesProviderTest {
     @Test
     fun mirrorOrderAndTimeout() = runTest {
         val http = FakeHttp(mutableListOf(HttpResponse(504, ""), HttpResponse(200, fixture("overpass_worship.json"))))
-        OsmPlacesProvider(http).nearby(center, 1500, worship)
+        OsmPlacesProvider(http, photonHttp = failingPhoton()).nearby(center, 1500, worship)
         assertEquals(
             listOf(
                 "https://overpass-api.de/api/interpreter",
@@ -137,7 +240,7 @@ class OsmPlacesProviderTest {
     fun sharedResultsExpireAfterTwoMinutes() = runTest {
         var clock = 1_000_000L
         val http = FakeHttp(mutableListOf(HttpResponse(200, mixed), HttpResponse(200, mixed)))
-        val p = OsmPlacesProvider(http, listOf("https://m1", "https://m2"), now = { clock })
+        val p = OsmPlacesProvider(http, listOf("https://m1", "https://m2"), now = { clock }, photonHttp = failingPhoton())
         p.nearby(center, 1500, worship)
         clock += 119_999
         p.nearby(center, 1500, theater)
@@ -149,7 +252,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun cacheKeyIsTheCentreToFourDecimalsAndTheRadius() = runTest {
-        val (p, http) = provider(HttpResponse(200, mixed), HttpResponse(200, mixed))
+        val (p, http) = viaOverpass(HttpResponse(200, mixed), HttpResponse(200, mixed))
         p.nearby(GeoPoint(12.97161, 77.59459), 1500, worship)
         p.nearby(GeoPoint(12.97164, 77.59461), 1500, theater)
         assertEquals(1, http.forms.size)
@@ -160,7 +263,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun failedQueriesAreNotCached() = runTest {
-        val (p, http) = provider(HttpResponse(504, ""), HttpResponse(504, ""), HttpResponse(200, mixed))
+        val (p, http) = viaOverpass(HttpResponse(504, ""), HttpResponse(504, ""), HttpResponse(200, mixed))
         assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.nearby(center, 1500, worship) })
         assertEquals(listOf("osm:node/1"), p.nearby(center, 1500, worship).map { it.id })
         assertEquals(3, http.forms.size)
@@ -169,7 +272,7 @@ class OsmPlacesProviderTest {
     @Test
     fun aCancelledCallerDoesNotFailTheCallersWaitingWithIt() = runTest {
         val http = FakeHttp(mutableListOf(HttpResponse(200, mixed)), latencyMs = 1_000)
-        val p = OsmPlacesProvider(http, listOf("https://m1", "https://m2"))
+        val p = osm(failingPhoton(), http)
         val first = launch { p.nearby(center, 1500, worship) }
         runCurrent()
         val second = async { p.nearby(center, 1500, theater) }
@@ -184,7 +287,7 @@ class OsmPlacesProviderTest {
     @Test
     fun waitersShareTheOwnersFailure() = runTest {
         val http = FakeHttp(mutableListOf(HttpResponse(504, "")), latencyMs = 1_000)
-        val p = OsmPlacesProvider(http, listOf("https://m1"))
+        val p = osm(failingPhoton(), http, listOf("https://m1"))
         val failures = listOf(worship, theater, cafe)
             .map { category -> async { runCatching { p.nearby(center, 1500, category) }.exceptionOrNull() } }
             .awaitAll()
@@ -198,14 +301,19 @@ class OsmPlacesProviderTest {
     fun photonAndOverpassUseTheirOwnClients() = runTest {
         val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
         val photon = FakeHttp(
-            mutableListOf(HttpResponse(200, fixture("photon_search.json")), HttpResponse(200, fixture("photon_reverse.json")))
+            mutableListOf(
+                // Nearby: Photon fails, so Overpass is asked.
+                HttpResponse(503, ""),
+                HttpResponse(200, fixture("photon_search.json")),
+                HttpResponse(200, fixture("photon_reverse.json"))
+            )
         )
         val p = OsmPlacesProvider(overpass, listOf("https://m1"), photonHttp = photon)
         p.nearby(center, 1500, worship)
         p.suggest("st mary", center)
         p.placeAt(center)
         assertEquals(listOf("https://m1"), overpass.urls)
-        assertEquals(2, photon.urls.size)
+        assertEquals(3, photon.urls.size)
         assertTrue(photon.urls.all { it.startsWith("https://photon.komoot.io/") })
     }
 
@@ -213,7 +321,7 @@ class OsmPlacesProviderTest {
     fun cacheClockCountsDeepSleep() = runTest {
         // The default clock must keep running while the phone sleeps, or a result from hours ago
         // would still count as two minutes old.
-        val (p, http) = provider(HttpResponse(200, mixed), HttpResponse(200, mixed))
+        val (p, http) = viaOverpass(HttpResponse(200, mixed), HttpResponse(200, mixed))
         p.nearby(center, 1500, worship)
         ShadowSystemClock.simulateDeepSleep(Duration.ofMinutes(3))
         p.nearby(center, 1500, theater)
@@ -222,14 +330,16 @@ class OsmPlacesProviderTest {
 
     @Test
     fun categoriesWithoutSelectorsMakeNoRequest() = runTest {
-        val (p, http) = provider()
-        assertTrue(p.nearby(center, 1500, "no-such-category").isEmpty())
-        assertTrue(http.forms.isEmpty())
+        val photon = FakeHttp(mutableListOf())
+        val overpass = FakeHttp(mutableListOf())
+        assertTrue(osm(photon, overpass).nearby(center, 1500, "no-such-category").isEmpty())
+        assertTrue(photon.urls.isEmpty())
+        assertTrue(overpass.urls.isEmpty())
     }
 
     @Test
     fun unnamedElementsDroppedAndUnicodeKept() = runTest {
-        val (p, _) = provider(HttpResponse(200, fixture("overpass_worship.json")))
+        val (p, _) = viaOverpass(HttpResponse(200, fixture("overpass_worship.json")))
         val res = p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP)
         assertTrue(res.all { it.name.isNotBlank() })
         assertTrue(res.any { it.name == "ಶ್ರೀ ಗಣೇಶ ದೇವಸ್ಥಾನ" })
@@ -238,7 +348,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun resultsCarryCategoryAndTypeLabelFromTags() = runTest {
-        val (p, _) = provider(HttpResponse(200, fixture("overpass_worship.json")))
+        val (p, _) = viaOverpass(HttpResponse(200, fixture("overpass_worship.json")))
         val res = p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP)
         assertTrue(res.all { it.category == CategoryRule.CATEGORY_WORSHIP })
         val hindu = res.first { it.id == "osm:node/123" }
@@ -251,7 +361,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun remarkWithoutElementsTriesNextMirror() = runTest {
-        val (p, http) = provider(
+        val (p, http) = viaOverpass(
             HttpResponse(200, fixture("overpass_remark.json")),
             HttpResponse(200, fixture("overpass_worship.json"))
         )
@@ -262,7 +372,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun allMirrorsFailingThrowsUnavailable() = runTest {
-        val (p, _) = provider(HttpResponse(504, ""), HttpResponse(504, ""))
+        val (p, _) = viaOverpass(HttpResponse(504, ""), HttpResponse(504, ""))
         try {
             p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP)
             fail("expected exception")
@@ -273,7 +383,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun suggestBiasesToNearAndParsesPhoton() = runTest {
-        val (p, http) = provider(HttpResponse(200, fixture("photon_search.json")))
+        val (p, http) = photon(HttpResponse(200, fixture("photon_search.json")))
         val res = p.suggest("st mary", center)
         assertTrue(http.urls.single().contains("lat=12.9716&lon=77.5946&limit=8"))
         assertEquals(2, res.size)
@@ -286,14 +396,15 @@ class OsmPlacesProviderTest {
 
     @Test
     fun suggestSkipsNetworkForShortQuery() = runTest {
-        val (p, http) = provider()
+        val (p, http) = photon()
         assertTrue(p.suggest(" a ", null).isEmpty())
         assertTrue(http.urls.isEmpty())
     }
 
+    /** Overpass fails with [t] on every call; Photon is down, so Nearby reaches Overpass. */
     private fun failing(t: Throwable): Pair<OsmPlacesProvider, FakeHttp> {
         val http = FakeHttp(mutableListOf(), t)
-        return OsmPlacesProvider(http, listOf("https://m1", "https://m2")) to http
+        return osm(failingPhoton(), http) to http
     }
 
     private suspend fun kindOf(block: suspend () -> Unit): PlacesException.Kind {
@@ -306,15 +417,25 @@ class OsmPlacesProviderTest {
         throw IllegalStateException()
     }
 
+    private suspend fun cancellationOf(block: suspend () -> Unit): kotlinx.coroutines.CancellationException {
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            return e
+        }
+        fail("expected cancellation")
+        throw IllegalStateException()
+    }
+
     @Test
     fun all429MirrorsThrowQuota() = runTest {
-        val (p, _) = provider(HttpResponse(429, ""), HttpResponse(429, ""))
+        val (p, _) = viaOverpass(HttpResponse(429, ""), HttpResponse(429, ""))
         assertEquals(PlacesException.Kind.QUOTA, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
     }
 
     @Test
     fun mixed429And504ThrowQuota() = runTest {
-        val (p, _) = provider(HttpResponse(504, ""), HttpResponse(429, ""))
+        val (p, _) = viaOverpass(HttpResponse(504, ""), HttpResponse(429, ""))
         assertEquals(PlacesException.Kind.QUOTA, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
     }
 
@@ -327,47 +448,43 @@ class OsmPlacesProviderTest {
 
     @Test
     fun malformedOverpassBodyOnAllMirrorsThrowsUnavailable() = runTest {
-        val (p, _) = provider(HttpResponse(200, "<html>nope"), HttpResponse(200, "{bad"))
+        val (p, _) = viaOverpass(HttpResponse(200, "<html>nope"), HttpResponse(200, "{bad"))
         assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
     }
 
     @Test
     fun photonNon2xxMapsToUnavailableAnd429ToQuota() = runTest {
-        val (p500, _) = provider(HttpResponse(503, ""))
+        val (p500, _) = photon(HttpResponse(503, ""))
         assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p500.suggest("st mary", null) })
-        val (p429, _) = provider(HttpResponse(429, ""))
+        val (p429, _) = photon(HttpResponse(429, ""))
         assertEquals(PlacesException.Kind.QUOTA, kindOf { p429.suggest("st mary", null) })
-        val (r429, _) = provider(HttpResponse(429, ""))
+        val (r429, _) = photon(HttpResponse(429, ""))
         assertEquals(PlacesException.Kind.QUOTA, kindOf { r429.placeAt(center) })
     }
 
     @Test
     fun malformedPhotonBodyThrowsUnavailable() = runTest {
-        val (p, _) = provider(HttpResponse(200, "not json"))
+        val (p, _) = photon(HttpResponse(200, "not json"))
         assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.suggest("st mary", null) })
     }
 
     @Test
     fun cancellationEscapesUnchanged() = runTest {
         val ce = kotlinx.coroutines.CancellationException("cancelled")
-        val (p, _) = failing(ce)
-        try {
-            p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP)
-            fail("expected cancellation")
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            assertTrue(e === ce)
-        }
-        try {
-            p.suggest("st mary", null)
-            fail("expected cancellation")
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            assertTrue(e === ce)
-        }
+        // From Photon, for Nearby and suggestions alike; Nearby does not go on to Overpass.
+        val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
+        val p = osm(FakeHttp(mutableListOf(), ce), overpass)
+        assertSame(ce, cancellationOf { p.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
+        assertSame(ce, cancellationOf { p.suggest("st mary", null) })
+        assertTrue(overpass.urls.isEmpty())
+        // From Overpass, after Photon failed.
+        val (q, _) = failing(ce)
+        assertSame(ce, cancellationOf { q.nearby(center, 1500, CategoryRule.CATEGORY_WORSHIP) })
     }
 
     @Test
     fun resolveUsesHumanisedOsmValueFromLatestSuggest() = runTest {
-        val (p, _) = provider(HttpResponse(200, fixture("photon_search.json")))
+        val (p, _) = photon(HttpResponse(200, fixture("photon_search.json")))
         val first = p.suggest("st mary", center).first()
         val place = p.resolve(first)
         assertEquals("Place of worship", place?.typeLabel)
@@ -376,7 +493,7 @@ class OsmPlacesProviderTest {
 
     @Test
     fun placeAtUsesPhotonReverse() = runTest {
-        val (p, http) = provider(HttpResponse(200, fixture("photon_reverse.json")))
+        val (p, http) = photon(HttpResponse(200, fixture("photon_reverse.json")))
         val place = p.placeAt(GeoPoint(12.9837, 77.6046))
         assertTrue(http.urls.single().contains("/reverse?lat=12.9837&lon=77.6046"))
         assertEquals("Blue Tokai", place?.name)

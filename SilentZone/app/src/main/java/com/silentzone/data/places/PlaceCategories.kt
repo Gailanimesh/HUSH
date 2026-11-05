@@ -20,6 +20,17 @@ object PlaceCategories {
         CategoryRule.CATEGORY_CAFE to listOf("[\"amenity\"=\"cafe\"]")
     )
 
+    // The same places as osmSelectorTable, as Photon's key:value filters.
+    private val photonTagTable: Map<String, List<String>> = mapOf(
+        CategoryRule.CATEGORY_WORSHIP to listOf("amenity:place_of_worship"),
+        CategoryRule.CATEGORY_THEATER to listOf("amenity:cinema", "amenity:theatre"),
+        CategoryRule.CATEGORY_LIBRARY to listOf("amenity:library"),
+        CategoryRule.CATEGORY_OFFICE to listOf("office", "amenity:coworking_space", "amenity:conference_centre"),
+        CategoryRule.CATEGORY_COLLEGE to listOf("amenity:college", "amenity:university", "amenity:school"),
+        CategoryRule.CATEGORY_HEALTHCARE to listOf("amenity:hospital", "amenity:clinic", "amenity:doctors"),
+        CategoryRule.CATEGORY_CAFE to listOf("amenity:cafe")
+    )
+
     // Checked against Ola's live nearbysearch on 2026-11-05: every type here is accepted, and
     // `types` is an OR list. Ola rejects (HTTP 400) corporate_office, coworking_space, office,
     // college, clinic, theater/theatre, cinema, temple, gurudwara, jain_temple, buddhist_temple and
@@ -116,4 +127,7 @@ object PlaceCategories {
     fun osmSelectors(category: String): List<String> = osmSelectorTable[category].orEmpty()
 
     fun olaTypes(category: String): List<String> = olaTypeTable[category].orEmpty()
+
+    /** Photon `osm_tag` filters: repeated filters are OR'ed, and a bare key matches every value of it. */
+    fun photonTags(category: String): List<String> = photonTagTable[category].orEmpty()
 }

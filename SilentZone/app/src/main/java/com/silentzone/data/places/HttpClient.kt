@@ -89,6 +89,9 @@ class UrlConnectionHttpClient(
                 }
                 try {
                     conn.connect()
+                    // A cancellation before the socket existed had nothing to disconnect: stop here,
+                    // or the call would run on to its read timeout.
+                    ensureActive()
                     connected = true
                     if (body != null) {
                         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

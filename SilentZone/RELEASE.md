@@ -44,13 +44,13 @@ The video should show: saving a place, the "Allow all the time" prompt, the stat
 notification, and an arrival alarm going off.
 
 The data safety form: location is collected, stays on the device, is not shared. Nearby
-search sends an approximate position to OpenStreetMap services (Overpass, Photon).
+search sends an approximate position to OpenStreetMap services (Photon, Overpass).
 
 ## 3. Map and place search
 
 The map uses MapLibre with OpenFreeMap vector styles. The attribution "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors" is shown on the map and must stay visible.
 
-Place search uses OpenStreetMap's Overpass and Photon services. Requests identify the app with its own User-Agent (`Hush/<version> (+https://github.com/Gailanimesh/personal-projects)`).
+Place search uses OpenStreetMap's Photon service, with Overpass as the backup for nearby places when Photon is down or rate-limited. Requests identify the app with its own User-Agent (`Hush/<version> (+https://github.com/Gailanimesh/personal-projects)`).
 
 ### Ola Maps key (optional)
 

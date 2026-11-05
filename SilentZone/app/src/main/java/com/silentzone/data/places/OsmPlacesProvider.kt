@@ -15,12 +15,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Free fallback provider: Overpass for nearby places, Photon for suggestions and reverse lookup.
+ * Free fallback provider: Photon for nearby places, suggestions and reverse lookup, with Overpass
+ * as the backup for nearby places.
  *
- * Public Overpass servers take 35–40 s for one category around Bangalore, so [nearby] does not
- * query per category: the first call for an area fetches every Hush category in one query, and
- * the calls for the other categories share that request (or its result, for [CACHE_MILLIS]).
- * Failures are not kept: the next call asks again.
+ * Photon answers one category in about a second. When it is down or rate-limited, [nearby] asks
+ * Overpass, whose public servers take 35–40 s around Bangalore, so that path does not query per
+ * category: the first call for an area fetches every Hush category in one query, and the calls
+ * for the other categories share that request (or its result, for [CACHE_MILLIS]). Failures are
+ * not kept: the next call asks again.
  *
  * Overpass and Photon get separate clients: Overpass needs a long read timeout, which a slow
  * Photon must not get, since under Ola every suggestion waits for Photon as well.
@@ -37,8 +39,8 @@ class OsmPlacesProvider(
      * (System.nanoTime stops then); injectable for tests.
      */
     private val now: () -> Long = { SystemClock.elapsedRealtime() },
-    /** Every Photon call (suggestions, reverse lookup) goes through this client. */
-    private val photonHttp: HttpClient = overpassHttp
+    /** Every Photon call (nearby, suggestions, reverse lookup) goes through this client. */
+    private val photonHttp: HttpClient
 ) : PlacesProvider {
 
     override val id: String = "osm"
@@ -57,9 +59,55 @@ class OsmPlacesProvider(
     private val inFlight = HashMap<Area, CompletableDeferred<List<Place>>>()
 
     override suspend fun nearby(center: GeoPoint, radiusMeters: Int, category: String): List<Place> {
-        if (PlaceCategories.osmSelectors(category).isEmpty()) return emptyList()
-        val area = Area(Math.round(center.latitude * 1e4), Math.round(center.longitude * 1e4), radiusMeters)
-        return placesIn(area).filter { it.category == category }
+        val tags = PlaceCategories.photonTags(category)
+        if (tags.isEmpty()) return emptyList()
+        return try {
+            photonNearby(center, radiusMeters, category, tags)
+        } catch (e: PlacesException) {
+            // Offline, Overpass would fail too. Otherwise (down, rate-limited) the shared query answers.
+            if (e.kind == PlacesException.Kind.OFFLINE) throw e
+            val area = Area(Math.round(center.latitude * 1e4), Math.round(center.longitude * 1e4), radiusMeters)
+            placesIn(area).filter { it.category == category }
+        }
+    }
+
+    /** Photon's places of [category] within [radiusMeters] of [center], in Photon's order (nearest first). */
+    private suspend fun photonNearby(
+        center: GeoPoint,
+        radiusMeters: Int,
+        category: String,
+        tags: List<String>
+    ): List<Place> {
+        val radiusKm = BigDecimal.valueOf(radiusMeters.toLong(), 3).stripTrailingZeros().toPlainString()
+        val filters = tags.joinToString("") { "&osm_tag=${enc(it)}" }
+        val features = photonFeatures(
+            "$photonBase/reverse?lat=${center.latitude}&lon=${center.longitude}" +
+                "&radius=$radiusKm&limit=$PHOTON_NEARBY_LIMIT$filters"
+        )
+        val places = ArrayList<Place>()
+        for (i in 0 until features.length()) {
+            val f = features.optJSONObject(i) ?: continue
+            val props = f.optJSONObject("properties") ?: continue
+            val name = props.optString("name").trim()
+            val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates")
+            if (name.isEmpty() || coords == null || coords.length() < 2) continue
+            val lat = coords.optDouble(1)
+            val lon = coords.optDouble(0)
+            if (lat.isNaN() || lon.isNaN()) continue
+            if (PlaceText.metersBetween(center.latitude, center.longitude, lat, lon) > radiusMeters) continue
+            val match = PlaceCategories.fromOsmTags(mapOf(props.optString("osm_key") to props.optString("osm_value")))
+                ?.takeIf { it.category == category } ?: continue
+            places += Place(
+                id = photonId(props),
+                name = name,
+                category = category,
+                typeLabel = match.typeLabel,
+                area = photonSecondary(props),
+                latitude = lat,
+                longitude = lon
+            )
+        }
+        return places
     }
 
     /** Every Hush place in [area]: cached, shared with a request already running, or fetched now. */
@@ -279,6 +327,8 @@ class OsmPlacesProvider(
         const val CACHE_MILLIS = 2 * 60 * 1000L
         // Under the 60 s read timeout PlacesRepository gives the OSM client.
         const val QUERY_TIMEOUT_SECONDS = 55
+        // Photon's maximum.
+        const val PHOTON_NEARBY_LIMIT = 50
         val ALL_SELECTORS: List<String> =
             SmartCategoryManager.ALL_CATEGORIES.flatMap { PlaceCategories.osmSelectors(it) }.distinct()
     }

@@ -3,6 +3,7 @@ package com.silentzone.places
 import com.silentzone.data.model.CategoryRule
 import com.silentzone.data.places.PlaceCategories
 import com.silentzone.data.places.PlaceCategories.Match
+import com.silentzone.data.places.SmartCategoryManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -142,5 +143,38 @@ class PlaceCategoriesTest {
             types.forEach { assertEquals(category, PlaceCategories.fromOlaTypes(listOf(it))?.category) }
         }
         assertEquals(listOf("movie_theater"), PlaceCategories.olaTypes(CategoryRule.CATEGORY_THEATER))
+    }
+
+    @Test
+    fun photonTagsPerCategory() {
+        SmartCategoryManager.ALL_CATEGORIES.forEach {
+            assertTrue("photon tags for $it", PlaceCategories.photonTags(it).isNotEmpty())
+        }
+        assertEquals(
+            mapOf(
+                CategoryRule.CATEGORY_WORSHIP to listOf("amenity:place_of_worship"),
+                CategoryRule.CATEGORY_THEATER to listOf("amenity:cinema", "amenity:theatre"),
+                CategoryRule.CATEGORY_LIBRARY to listOf("amenity:library"),
+                CategoryRule.CATEGORY_OFFICE to listOf("office", "amenity:coworking_space", "amenity:conference_centre"),
+                CategoryRule.CATEGORY_COLLEGE to listOf("amenity:college", "amenity:university", "amenity:school"),
+                CategoryRule.CATEGORY_HEALTHCARE to listOf("amenity:hospital", "amenity:clinic", "amenity:doctors"),
+                CategoryRule.CATEGORY_CAFE to listOf("amenity:cafe")
+            ),
+            SmartCategoryManager.ALL_CATEGORIES.associateWith { PlaceCategories.photonTags(it) }
+        )
+        assertTrue(PlaceCategories.photonTags("no-such-category").isEmpty())
+    }
+
+    @Test
+    fun photonTagsMapBackToTheirCategory() {
+        // Nearby keeps a Photon feature only when its osm_key/osm_value maps to the category asked for.
+        SmartCategoryManager.ALL_CATEGORIES.forEach { category ->
+            PlaceCategories.photonTags(category).forEach { tag ->
+                val key = tag.substringBefore(':')
+                // A key-only tag ("office") matches every value of that key.
+                val value = if (':' in tag) tag.substringAfter(':') else "company"
+                assertEquals(tag, category, PlaceCategories.fromOsmTags(mapOf(key to value))?.category)
+            }
+        }
     }
 }
