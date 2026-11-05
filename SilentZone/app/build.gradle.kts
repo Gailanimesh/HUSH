@@ -105,7 +105,10 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
-    // Map picker (OpenStreetMap)
+    // Vector map (MapLibre)
+    implementation("org.maplibre.gl:android-sdk:11.8.0")
+
+    // Map picker (OpenStreetMap), removed once the MapLibre picker replaces it
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     // Testing
