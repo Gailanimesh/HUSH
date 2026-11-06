@@ -204,10 +204,17 @@ private fun PickerContent(
                         },
                         modifier = Modifier.fillMaxSize(),
                         darkOverrides = !satellite && MapStyles.needsDarkOverrides(repo.usingOla, dark),
-                        fitRequest = state.fitRequest
+                        fitRequest = state.fitRequest,
+                        maxZoom = if (satellite) MapStyles.SATELLITE_MAX_ZOOM else null
                     )
                 }
                 CentrePin(accent)
+
+                if (satellite) {
+                    // Sits at the top centre. A suggestion list, when shown, is drawn after it and
+                    // so covers it; the attribution and logo are at the bottom start.
+                    SatelliteNote(Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
+                }
 
                 Column(
                     Modifier
@@ -398,6 +405,24 @@ private fun BoxScope.CentrePin(accent: Color) {
             .offset(y = -(PIN_SIZE / 2) + PIN_TIP_INSET)
             .size(PIN_SIZE)
     )
+}
+
+/** Small rounded note, in the style of [MapButton], explaining the satellite zoom limit. */
+@Composable
+private fun SatelliteNote(modifier: Modifier = Modifier) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 4.dp,
+        modifier = modifier
+    ) {
+        Text(
+            "Satellite photos only go this close.",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
+    }
 }
 
 @Composable

@@ -63,6 +63,11 @@ class MapStylesTest {
         assertTrue(MapStyles.url(useOla = false, dark = false, satellite = true).startsWith("https://tiles.openfreemap.org/styles/"))
     }
 
+    @Test
+    fun satelliteZoomIsCappedWhereOlaImageryEnds() {
+        assertEquals(14.0, MapStyles.SATELLITE_MAX_ZOOM, 0.0)
+    }
+
     private companion object {
         const val OLA_STYLES = "https://api.olamaps.io/tiles/vector/v1/styles/"
     }
