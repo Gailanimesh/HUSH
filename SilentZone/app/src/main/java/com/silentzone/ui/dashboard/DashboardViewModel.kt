@@ -22,6 +22,7 @@ import com.silentzone.data.places.GeoPoint
 import com.silentzone.data.places.Place
 import com.silentzone.data.places.PlacesException
 import com.silentzone.data.places.SmartCategoryManager
+import com.silentzone.location.BackgroundHealth
 import com.silentzone.location.LocationMonitorController
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.location.RealtimeLocationService
@@ -29,6 +30,7 @@ import com.silentzone.location.TrackingCoordinator
 import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.permission.PermissionStatus
+import com.silentzone.ui.permission.PhoneMakerSettings
 import com.silentzone.ui.theme.AppThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -197,7 +199,28 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var scanJob: Job? = null
 
+    /** Opens the phone maker's background settings; the step then counts as done. */
+    fun openPhoneMakerSettings(context: Context) {
+        BackgroundHealth.markVendorStepDone(getApplication())
+        PhoneMakerSettings.current()?.let { PhoneMakerSettings.open(context, it) }
+            ?: PermissionHandler.openAppSettings(context)
+        _permissions.value = PermissionHandler.checkPermissions(getApplication())
+    }
+
     init {
+        // Before anything restarts the tracker: if it should have been running but isn't, the
+        // phone stopped it while Hush was closed. That re-opens the phone-maker step.
+        if (BackgroundHealth.checkOnOpen(
+                application,
+                canRunInBackground = _permissions.value.canRunInBackground,
+                trackerRunning = BackgroundHealth.isTrackerRunning(application),
+                now = System.currentTimeMillis()
+            )
+        ) {
+            android.util.Log.w("DashboardViewModel", "Background tracker had been stopped while Hush was closed")
+            _permissions.value = PermissionHandler.checkPermissions(application)
+        }
+
         ContextCompat.registerReceiver(
             application, soundReceiver,
             IntentFilter().apply {
@@ -216,7 +239,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
         // Keep the realtime service in step with what is enabled.
         viewModelScope.launch {
-            combine(zones, alarms) { z, a -> z.count { it.isActive } to a.count { it.isArmed && !it.hasTriggeredThisTrip } }
+            // Straight from Room, not the StateFlows: their empty placeholder would stop a healthy
+            // tracker on every app open before the real lists load.
+            combine(zoneRepo.manualZones, alarmRepo.allAlarms) { z, a -> z.count { it.isActive } to a.count { it.isArmed && !it.hasTriggeredThisTrip } }
                 .distinctUntilChanged()
                 .collect { (zoneCount, alarmCount) ->
                     LocationMonitorController.syncMonitoringState(getApplication(), zoneCount, alarmCount)

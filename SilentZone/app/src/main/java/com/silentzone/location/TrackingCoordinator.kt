@@ -58,25 +58,35 @@ object TrackingCoordinator {
             return@withContext
         }
 
-        val geofences = GeofenceManager(app)
-        activeZones.forEach { geofences.addSilenceZoneGeofence(it) }
-        armedAlarms.forEach { geofences.addTravelAlarmGeofence(it) }
+        // Start the tracker first: Android's permission to start a foreground service from the
+        // background (exact alarm, boot) only lasts a few seconds. Once running, it takes its own
+        // precise fix and applies anything missed.
+        val trackerUp = LocationMonitorController.syncMonitoringState(
+            app,
+            activeZonesCount = activeZones.size,
+            armedAlarmsCount = armedAlarms.size
+        )
 
-        if ((activeZones.isNotEmpty() || armedAlarms.isNotEmpty()) && !RealtimeLocationService.isHealthy()) {
+        val geofences = GeofenceManager(app)
+        // Geofences persist in Play Services until a reboot, update or force stop. Re-adding them
+        // on every watchdog pass while the tracker runs would only trigger needless initial events.
+        if (!(reason == Reason.WATCHDOG && trackerUp)) {
+            activeZones.forEach { geofences.addSilenceZoneGeofence(it) }
+            armedAlarms.forEach { geofences.addTravelAlarmGeofence(it) }
+        }
+
+        if ((activeZones.isNotEmpty() || armedAlarms.isNotEmpty()) && !trackerUp) {
+            // The tracker could not start: catch up once with a single fix instead.
             val fix = LocationHelper(app).getRecoveryFix()
             if (fix != null) {
                 RealtimeLocationService.transitionMutex.withLock {
                     // Re-read under the lock: the live service may have acted meanwhile.
                     applyFix(app, db, zoneDao.getActiveZones(), db.travelAlarmDao().getArmedAlarms(), fix)
                 }
+                // Draw the leash here so moving away wakes Hush, and restarts the tracker.
+                geofences.setLeash(fix.latitude, fix.longitude)
             }
         }
-
-        LocationMonitorController.syncMonitoringState(
-            app,
-            activeZonesCount = zoneDao.getActiveZones().size,
-            armedAlarmsCount = db.travelAlarmDao().getArmedAlarms().size
-        )
         WatchdogReceiver.scheduleHeartbeat(app)
     }
 

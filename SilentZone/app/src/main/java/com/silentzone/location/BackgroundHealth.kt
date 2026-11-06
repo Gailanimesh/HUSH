@@ -1,0 +1,87 @@
+package com.silentzone.location
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.SystemClock
+
+/**
+ * Remembers whether the background tracker is supposed to be running, so that opening Hush can
+ * tell when the phone stopped it behind the user's back, and whether the user has been through
+ * their phone maker's background settings.
+ */
+object BackgroundHealth {
+
+    private const val PREFS = "background_health"
+    private const val KEY_WANTED = "tracking_wanted"
+    private const val KEY_VENDOR_DONE = "vendor_step_done"
+    private const val KEY_INTERRUPTED_AT = "interrupted_at"
+
+    /** Right after a reboot or an update the tracker may legitimately still be starting. */
+    const val GRACE_MS = 5 * 60 * 1000L
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun setTrackingWanted(context: Context, wanted: Boolean) {
+        val prefs = prefs(context)
+        if (prefs.getBoolean(KEY_WANTED, false) != wanted) prefs.edit().putBoolean(KEY_WANTED, wanted).apply()
+    }
+
+    /**
+     * The tracker should be running (something is enabled and Hush may run in the background)
+     * but is not, and nothing (a reboot, an update) explains it: the phone stopped it and nothing
+     * was allowed to bring it back.
+     */
+    fun wasInterrupted(
+        trackingWanted: Boolean,
+        canRunInBackground: Boolean,
+        trackerRunning: Boolean,
+        inGracePeriod: Boolean = false
+    ): Boolean = trackingWanted && canRunInBackground && !trackerRunning && !inGracePeriod
+
+    /** Whether Android has the tracker service running, whatever state its location subscription is in. */
+    @Suppress("DEPRECATION") // Still returns the caller's own services, which is all we ask about.
+    fun isTrackerRunning(context: Context): Boolean {
+        val manager = context.getSystemService(ActivityManager::class.java) ?: return false
+        val name = RealtimeLocationService::class.java.name
+        return try {
+            manager.getRunningServices(Int.MAX_VALUE).any { it.service.className == name }
+        } catch (e: SecurityException) {
+            RealtimeLocationService.isServiceRunning.value
+        }
+    }
+
+    /**
+     * Call when Hush comes to the screen, before it restarts the tracker. Returns true when the
+     * tracker had been stopped; the phone-maker step is then shown again.
+     */
+    fun checkOnOpen(context: Context, canRunInBackground: Boolean, trackerRunning: Boolean, now: Long): Boolean {
+        val prefs = prefs(context)
+        val interrupted = wasInterrupted(
+            prefs.getBoolean(KEY_WANTED, false), canRunInBackground, trackerRunning, inGracePeriod(context, now)
+        )
+        if (interrupted) {
+            prefs.edit().putBoolean(KEY_VENDOR_DONE, false).putLong(KEY_INTERRUPTED_AT, now).apply()
+        }
+        return interrupted
+    }
+
+    private fun inGracePeriod(context: Context, now: Long): Boolean {
+        if (SystemClock.elapsedRealtime() < GRACE_MS) return true
+        val updated = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (e: Exception) {
+            0L
+        }
+        return now - updated in 0 until GRACE_MS
+    }
+
+    /** When Hush last found its tracker stopped, or 0. */
+    fun interruptedAt(context: Context): Long = prefs(context).getLong(KEY_INTERRUPTED_AT, 0L)
+
+    fun vendorStepDone(context: Context): Boolean = prefs(context).getBoolean(KEY_VENDOR_DONE, false)
+
+    fun markVendorStepDone(context: Context) {
+        prefs(context).edit().putBoolean(KEY_VENDOR_DONE, true).apply()
+    }
+}

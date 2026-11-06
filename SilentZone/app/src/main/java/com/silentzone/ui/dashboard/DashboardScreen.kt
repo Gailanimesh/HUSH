@@ -81,7 +81,9 @@ import com.silentzone.ui.components.RowDivider
 import com.silentzone.ui.components.SoundGlyph
 import com.silentzone.ui.components.glyphModeFor
 import com.silentzone.ui.map.LocationPicker
+import android.os.Build
 import com.silentzone.ui.permission.PermissionHandler
+import com.silentzone.ui.permission.PhoneMakerSettings
 import com.silentzone.ui.permission.SetupStep
 import com.silentzone.ui.theme.AppThemeMode
 import com.silentzone.ui.theme.FigureStyle
@@ -137,7 +139,9 @@ fun DashboardScreen(
         SetupStep.NOTIFICATIONS -> onRequestNotificationPermission()
         SetupStep.FULL_SCREEN_ALERTS -> PermissionHandler.openFullScreenIntentSettings(context)
         SetupStep.DND_ACCESS -> PermissionHandler.openNotificationPolicySettings(context)
-        SetupStep.BATTERY -> PermissionHandler.openBatteryOptimizationSettings(context)
+        SetupStep.BACKGROUND_RESTRICTED -> PermissionHandler.openAppSettings(context)
+        SetupStep.BATTERY -> PermissionHandler.requestBatteryExemption(context)
+        SetupStep.PHONE_MAKER -> viewModel.openPhoneMakerSettings(context)
     }
 
     Scaffold(
@@ -180,6 +184,7 @@ fun DashboardScreen(
                 item(key = "setup") {
                     SetupCard(
                         step = step,
+                        phoneMakerStopped = permissions.phoneMakerStoppedHush,
                         remaining = permissions.pendingSteps.count { it.required || it.name !in dismissedSteps },
                         onAction = { runStep(step) },
                         onSkip = if (step.required) null else ({ viewModel.dismissStep(step) })
@@ -506,19 +511,29 @@ private fun TripStrip(trip: TravelAlarm, ringing: Boolean, location: Location?, 
 
 private data class StepCopy(val title: String, val body: String, val action: String)
 
-private fun copyFor(step: SetupStep) = when (step) {
+private fun copyFor(step: SetupStep, phoneMakerStopped: Boolean) = when (step) {
     SetupStep.LOCATION_SERVICES -> StepCopy("Turn on location", "Hush can't tell where you are while location is off.", "Open location settings")
     SetupStep.PRECISE_LOCATION -> StepCopy("Allow precise location", "Places can be as small as one building, so Hush needs your exact position.", "Allow")
     SetupStep.BACKGROUND_LOCATION -> StepCopy("Allow location all the time", "This keeps places and trips working while Hush is closed. On the next screen, choose \"Allow all the time\".", "Continue")
     SetupStep.NOTIFICATIONS -> StepCopy("Allow notifications", "Arrival alarms need them, and Hush uses them to tell you when your phone goes quiet.", "Allow")
     SetupStep.FULL_SCREEN_ALERTS -> StepCopy("Allow lock-screen alarms", "Lets an arrival alarm fill the screen while your phone is locked.", "Open settings")
     SetupStep.DND_ACCESS -> StepCopy("Allow Do Not Disturb access", "Needed for Silent and Do Not Disturb places. Without it, those places use vibrate.", "Open settings")
-    SetupStep.BATTERY -> StepCopy("Let Hush run in the background", "Some phones stop apps to save battery. Find Hush in the list and choose \"Don't optimise\".", "Open battery settings")
+    SetupStep.BACKGROUND_RESTRICTED -> StepCopy("Battery use for Hush is Restricted", "Android won't run Hush while it's closed, so places and trips stop working. In App info, open Battery and choose Unrestricted.", "Open App info")
+    SetupStep.BATTERY -> StepCopy("Keep Hush running in the background", "Otherwise Android pauses Hush to save battery, and places and trips only react once you open it. Hush uses GPS only near your places.", "Allow")
+    SetupStep.PHONE_MAKER -> {
+        val maker = PhoneMakerSettings.current()
+        if (maker == null) {
+            StepCopy("Let Hush run in the background", "Make sure your phone's battery settings don't close Hush.", "Open App info")
+        } else {
+            val guide = PhoneMakerSettings.guide(maker, PhoneMakerSettings.brandName(Build.MANUFACTURER, Build.BRAND), phoneMakerStopped)
+            StepCopy(guide.title, guide.body, guide.action)
+        }
+    }
 }
 
 @Composable
-private fun SetupCard(step: SetupStep, remaining: Int, onAction: () -> Unit, onSkip: (() -> Unit)?) {
-    val copy = copyFor(step)
+private fun SetupCard(step: SetupStep, phoneMakerStopped: Boolean, remaining: Int, onAction: () -> Unit, onSkip: (() -> Unit)?) {
+    val copy = copyFor(step, phoneMakerStopped)
     val accent = if (step.required) Hush.colors.alert else Hush.colors.quiet
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,

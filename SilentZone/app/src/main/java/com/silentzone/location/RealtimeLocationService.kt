@@ -9,6 +9,10 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
 import android.location.Location
 import android.os.Build
 import android.os.IBinder
@@ -29,13 +33,16 @@ import com.silentzone.alarm.TravelAlarmNotifier
 import com.silentzone.data.db.SilentZoneDatabase
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
+import com.silentzone.geofence.GeofenceManager
 import com.silentzone.location.ProximityPolicy.Position
 import com.silentzone.location.ProximityPolicy.Tier
 import com.silentzone.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +55,10 @@ import kotlinx.coroutines.sync.withLock
  *
  * Power is tiered by distance to the nearest boundary (see [ProximityPolicy.tierFor]):
  * GPS every few seconds only when a boundary is close; Wi-Fi/cell fixes every 20–60 s otherwise.
- * Play Services geofences stay registered underneath as a backstop.
+ * When the user stops moving, GPS rests (Wi-Fi/cell once a minute) until the significant-motion
+ * sensor, or a fix away from the resting spot, says they are on the move again.
+ * Play Services geofences stay registered underneath as a backstop, plus a "leash" geofence around
+ * the user that wakes Hush if this service is stopped and they move away.
  */
 class RealtimeLocationService : Service() {
 
@@ -83,6 +93,29 @@ class RealtimeLocationService : Service() {
             return _isServiceRunning.value && _tier.value == Tier.NEAR &&
                 ProximityPolicy.usableFix(live.hasAccuracy(), live.accuracy, age)
         }
+
+        @Volatile private var instance: RealtimeLocationService? = null
+
+        /** Whether a tracker is running in this process (it then owns confirmation of exits). */
+        fun isRunningHere(): Boolean = instance != null
+
+        /**
+         * Play says the user left [zoneId], which is holding the phone quiet. Play's exits are often
+         * false indoors, so switch this service to GPS and let it confirm (two fixes outside).
+         * If no precise fix arrives within [EXIT_CONFIRM_MS] (underground, in a vehicle), trust
+         * Play after all. Returns false when no tracker is running in this process.
+         */
+        fun confirmGeofenceExit(zoneId: Long): Boolean {
+            val service = instance ?: return false
+            service.wakeToNear()
+            service.restoreIfUnconfirmed(zoneId)
+            return true
+        }
+
+        /** With no fix for this long, a rest is abandoned for the moving tier. */
+        private const val REST_STARVED_MS = 5 * 60 * 1000L
+        private const val REST_GUARD_CHECK_MS = 60 * 1000L
+        private const val EXIT_CONFIRM_MS = 4 * 60 * 1000L
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -97,6 +130,76 @@ class RealtimeLocationService : Service() {
     @Volatile private var currentTier: Tier? = null
     @Volatile private var lastTierChangeElapsedMs = 0L
     private var lastStatusText: String? = null
+
+    // Stillness (only touched while holding transitionMutex): the first fix of the current still
+    // period, and when it was taken.
+    private var stillAnchor: Location? = null
+    private var stillSinceElapsedMs = 0L
+    /** The last fix that confirmed the anchor; vague fixes in between do not extend the period. */
+    private var stillConfirmedElapsedMs = 0L
+    @Volatile private var lastFixElapsedMs = 0L
+    private var restGuard: Job? = null
+    @Volatile private var destroyed = false
+    /** The tier the user would need if they were moving; resumed when motion ends a rest. */
+    @Volatile private var movingTier: Tier = Tier.NEAR
+    /**
+     * How often to check while resting: every 2 min when the motion sensor will wake us anyway,
+     * every minute without one or while a trip is armed (a smooth train departure might not
+     * trip the sensor).
+     */
+    @Volatile private var restIntervalMs = 60_000L
+
+    // The leash geofence's current centre (only touched while holding transitionMutex).
+    private var leashCentre: Location? = null
+    private var leashSetElapsedMs = 0L
+
+    private var sensorManager: SensorManager? = null
+    private var motionSensor: Sensor? = null
+    @Volatile private var motionArmed = false
+    private val motionListener = object : TriggerEventListener() {
+        override fun onTrigger(event: TriggerEvent?) {
+            // One-shot sensor: it disarms itself when it fires.
+            motionArmed = false
+            serviceScope.launch {
+                transitionMutex.withLock {
+                    stillAnchor = null
+                    if (currentTier == Tier.REST) {
+                        Log.d(TAG, "Motion: leaving rest")
+                        requestUpdates(movingTier)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun wakeToNear() {
+        serviceScope.launch {
+            transitionMutex.withLock {
+                if (currentTier != Tier.NEAR) {
+                    Log.d(TAG, "Geofence exit: switching to GPS to confirm")
+                    stillAnchor = null
+                    requestUpdates(Tier.NEAR)
+                }
+            }
+        }
+    }
+
+    private fun restoreIfUnconfirmed(zoneId: Long) {
+        val askedAt = SystemClock.elapsedRealtime()
+        serviceScope.launch {
+            delay(EXIT_CONFIRM_MS)
+            transitionMutex.withLock {
+                if (destroyed) return@withLock
+                // A precise fix was evaluated since: the stream has decided either way.
+                if (lastAcceptedElapsedMs >= askedAt) return@withLock
+                val zone = db.silenceZoneDao().getZoneById(zoneId) ?: return@withLock
+                if (zone.isActive && zone.currentlySilenced) {
+                    Log.i(TAG, "No precise fix to confirm Play's exit from ${zone.id}; trusting it")
+                    ZoneTransitions.restore(this@RealtimeLocationService, db, zone, now = System.currentTimeMillis())
+                }
+            }
+        }
+    }
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -116,6 +219,9 @@ class RealtimeLocationService : Service() {
         if (!promoteToForeground()) return
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         db = SilentZoneDatabase.getDatabase(this)
+        sensorManager = getSystemService(SensorManager::class.java)
+        motionSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+        instance = this
         // Start precise so the first decision is made on a good fix; evaluate() relaxes it.
         requestUpdates(Tier.NEAR)
     }
@@ -184,6 +290,7 @@ class RealtimeLocationService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun requestUpdates(tier: Tier) {
+        if (destroyed) return
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
@@ -201,11 +308,22 @@ class RealtimeLocationService : Service() {
                 .setMinUpdateIntervalMillis(10_000L)
             Tier.FAR -> LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 60_000L)
                 .setMinUpdateIntervalMillis(30_000L)
+            // Not moving: no GPS. Wi-Fi/cell fixes notice a walk-away; with a significant-motion
+            // sensor to wake us they can be twice as sparse.
+            Tier.REST -> LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, restIntervalMs)
+                .setMinUpdateIntervalMillis(30_000L)
         }.setWaitForAccurateLocation(false).build()
 
         // Recorded before the async result so a burst of fixes cannot queue duplicate requests.
         currentTier = tier
         lastTierChangeElapsedMs = SystemClock.elapsedRealtime()
+        if (tier == Tier.REST) {
+            armMotion()
+            guardRest()
+        } else {
+            disarmMotion()
+            restGuard?.cancel()
+        }
         try {
             // Re-requesting with the same callback replaces the previous request.
             fusedLocationClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
@@ -225,11 +343,49 @@ class RealtimeLocationService : Service() {
         }
     }
 
+    /**
+     * A rest relies on Wi-Fi/cell fixes or the motion sensor to end. If neither shows up (no
+     * network location, no sensor), go back to the moving tier rather than rest blind.
+     */
+    private fun guardRest() {
+        restGuard?.cancel()
+        restGuard = serviceScope.launch {
+            // Rolling check: the location Android hands over the moment a request starts is often
+            // a cached one, so "a fix arrived since resting began" proves nothing.
+            while (true) {
+                delay(REST_GUARD_CHECK_MS)
+                val resumed = transitionMutex.withLock {
+                    if (currentTier != Tier.REST) return@launch
+                    if (SystemClock.elapsedRealtime() - lastFixElapsedMs < REST_STARVED_MS) return@withLock false
+                    Log.d(TAG, "No fixes while resting; resuming")
+                    stillAnchor = null
+                    requestUpdates(movingTier)
+                    true
+                }
+                if (resumed) return@launch
+            }
+        }
+    }
+
+    private fun armMotion() {
+        val sensor = motionSensor ?: return
+        if (motionArmed) return
+        motionArmed = sensorManager?.requestTriggerSensor(motionListener, sensor) == true
+    }
+
+    private fun disarmMotion() {
+        if (!motionArmed) return
+        motionArmed = false
+        sensorManager?.cancelTriggerSensor(motionListener, motionSensor)
+    }
+
     private suspend fun evaluate(location: Location) {
         val zones = db.silenceZoneDao().getActiveZones()
         val alarms = db.travelAlarmDao().getArmedAlarms()
         if (!ProximityPolicy.needsTracking(zones.size, alarms.size)) {
             Log.d(TAG, "Nothing to watch; stopping")
+            BackgroundHealth.setTrackingWanted(this, false)
+            GeofenceManager(this).removeLeash()
             stopSelf()
             return
         }
@@ -237,10 +393,13 @@ class RealtimeLocationService : Service() {
         val nowElapsed = SystemClock.elapsedRealtime()
         val fixElapsed = location.elapsedRealtimeNanos / 1_000_000L
         val age = nowElapsed - fixElapsed
+        lastFixElapsedMs = nowElapsed
 
         if (ProximityPolicy.usableForTier(location.hasAccuracy(), location.accuracy, age)) {
             _currentLocation.value = location
-            adjustTier(location, zones, alarms, nowElapsed)
+            trackStillness(location, fixElapsed)
+            adjustTier(location, zones, alarms, nowElapsed, fixElapsed)
+            moveLeashIfDue(location, nowElapsed)
         }
 
         if (!ProximityPolicy.usableFix(location.hasAccuracy(), location.accuracy, age)) {
@@ -271,14 +430,75 @@ class RealtimeLocationService : Service() {
         refreshStatus(db.silenceZoneDao().getActiveZones(), db.travelAlarmDao().getArmedAlarms(), location)
     }
 
-    private fun adjustTier(location: Location, zones: List<SilenceZone>, alarms: List<TravelAlarm>, nowElapsed: Long) {
+    /** Extends the current still period, or starts a new one when the user has moved. */
+    private fun trackStillness(location: Location, fixElapsed: Long) {
+        val accuracy = if (location.hasAccuracy()) location.accuracy else Float.NaN
+        val anchor = stillAnchor
+        if (anchor != null) {
+            val distance = ZoneTransitions.distanceMeters(anchor, location.latitude, location.longitude)
+            when (ProximityPolicy.compareToAnchor(distance, accuracy)) {
+                ProximityPolicy.Stillness.SAME_SPOT -> {
+                    stillConfirmedElapsedMs = maxOf(stillConfirmedElapsedMs, fixElapsed)
+                    return
+                }
+                ProximityPolicy.Stillness.UNKNOWN -> return
+                ProximityPolicy.Stillness.MOVED -> Unit
+            }
+        }
+        if (ProximityPolicy.provesStill(accuracy)) {
+            stillAnchor = location
+            stillSinceElapsedMs = fixElapsed
+            stillConfirmedElapsedMs = fixElapsed
+        } else {
+            stillAnchor = null
+        }
+    }
+
+    private fun moveLeashIfDue(location: Location, nowElapsed: Long) {
+        val centre = leashCentre
+        val distance = centre?.let { ZoneTransitions.distanceMeters(it, location.latitude, location.longitude) }
+            ?: Float.POSITIVE_INFINITY
+        val accuracy = if (location.hasAccuracy()) location.accuracy else Float.NaN
+        if (!ProximityPolicy.leashDue(distance, nowElapsed - leashSetElapsedMs, accuracy)) return
+        GeofenceManager(this).setLeash(location.latitude, location.longitude)
+        leashCentre = location
+        leashSetElapsedMs = nowElapsed
+    }
+
+    private fun adjustTier(
+        location: Location,
+        zones: List<SilenceZone>,
+        alarms: List<TravelAlarm>,
+        nowElapsed: Long,
+        fixElapsed: Long
+    ) {
         val nearest = (zones.map { ProximityPolicy.boundaryDistance(ZoneTransitions.distanceMeters(location, it.latitude, it.longitude), it.radius) } +
             alarms.map { ProximityPolicy.boundaryDistance(ZoneTransitions.distanceMeters(location, it.latitude, it.longitude), it.radius) })
             .minOrNull() ?: Float.POSITIVE_INFINITY
-        // While the phone is held quiet we always want prompt exit detection.
+        // While the phone is held quiet and the user is moving we want prompt exit detection.
         val holding = zones.any { it.currentlySilenced }
         val speed = if (location.hasSpeed()) location.speed else 0f
-        val wanted = if (holding) Tier.NEAR else ProximityPolicy.tierFor(nearest, location.accuracy, speed)
+        val byDistance = ProximityPolicy.tierFor(nearest, location.accuracy, speed)
+        // Measured to the last fix that confirmed the spot, so vague fixes can't run the clock.
+        val stillFor = if (stillAnchor != null) stillConfirmedElapsedMs - stillSinceElapsedMs else 0L
+        val stationary = ProximityPolicy.isStationary(stillFor, speed)
+        // Resting is only safe when nothing is about to change: every place and trip clearly on
+        // one side of its edge, and that side already acted on (quiet inside, ringing outside,
+        // no trip destination reached). Otherwise GPS confirms the change first.
+        val accuracy = if (location.hasAccuracy()) location.accuracy else Float.NaN
+        val transitionPending = zones.any { zone ->
+            when (ProximityPolicy.classify(ZoneTransitions.distanceMeters(location, zone.latitude, zone.longitude), zone.radius, accuracy)) {
+                Position.UNCERTAIN -> true
+                Position.INSIDE -> !zone.currentlySilenced
+                Position.OUTSIDE -> zone.currentlySilenced
+            }
+        } || alarms.any { alarm ->
+            !alarm.hasTriggeredThisTrip &&
+                ProximityPolicy.classify(ZoneTransitions.distanceMeters(location, alarm.latitude, alarm.longitude), alarm.radius, accuracy) != Position.OUTSIDE
+        }
+        movingTier = ProximityPolicy.chooseTier(byDistance, holding, false, transitionPending)
+        restIntervalMs = if (motionSensor != null && alarms.none { !it.hasTriggeredThisTrip }) 120_000L else 60_000L
+        val wanted = ProximityPolicy.chooseTier(byDistance, holding, stationary, transitionPending)
 
         val current = currentTier ?: return requestUpdates(wanted)
         if (wanted == current) return
@@ -359,10 +579,14 @@ class RealtimeLocationService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
+        if (instance === this) instance = null
+        restGuard?.cancel()
         try {
             if (::fusedLocationClient.isInitialized) fusedLocationClient.removeLocationUpdates(locationCallback)
         } catch (ignored: Exception) {
         }
+        disarmMotion()
         serviceScope.cancel()
         _isServiceRunning.value = false
         _tier.value = null

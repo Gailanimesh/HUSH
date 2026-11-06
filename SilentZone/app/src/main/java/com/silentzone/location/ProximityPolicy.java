@@ -9,8 +9,25 @@ public final class ProximityPolicy {
 
     public enum Position { INSIDE, OUTSIDE, UNCERTAIN }
 
-    /** How hard the location service works: close to a boundary needs GPS, far away does not. */
-    public enum Tier { NEAR, MID, FAR }
+    /**
+     * How hard the location service works: close to a boundary needs GPS, far away does not, and
+     * REST (the user is not moving) needs no GPS at all until motion is detected.
+     * Declared from most to least demanding: a lower ordinal is always an upgrade.
+     */
+    public enum Tier { NEAR, MID, FAR, REST }
+
+    /** Within this many metres (or the fix's accuracy, if worse) of one spot counts as "not moving". */
+    public static final float STATIONARY_RADIUS_METERS = 30f;
+    /** Fixes vaguer than this cannot prove the user is still; they end any still period. */
+    public static final float STATIONARY_MAX_ACCURACY_METERS = 100f;
+    public static final long STATIONARY_AFTER_MS = 180_000L;
+    public static final float STATIONARY_MAX_SPEED_MPS = 0.6f;
+
+    /** The leash geofence: a circle around the user that wakes Hush if they leave it while it is stopped. */
+    public static final float LEASH_RADIUS_METERS = 300f;
+    public static final float LEASH_MOVE_METERS = 250f;
+    public static final long LEASH_MIN_INTERVAL_MS = 120_000L;
+    public static final float LEASH_MAX_ACCURACY_METERS = 200f;
 
     public static final float MIN_RADIUS_METERS = 100f;
     public static final float EXIT_BUFFER_METERS = 6f;
@@ -96,6 +113,59 @@ public final class ProximityPolicy {
         if (d <= near) return Tier.NEAR;
         if (d <= mid) return Tier.MID;
         return Tier.FAR;
+    }
+
+    /** Whether a fix is precise enough to count as evidence that the user is still. */
+    public static boolean provesStill(float accuracy) {
+        return Float.isFinite(accuracy) && accuracy >= 0f && accuracy <= STATIONARY_MAX_ACCURACY_METERS;
+    }
+
+    /** Whether a fix [distanceFromAnchor] metres from the still period's first fix is the same spot. */
+    public static boolean sameSpot(float distanceFromAnchor, float accuracy) {
+        return provesStill(accuracy) && Float.isFinite(distanceFromAnchor) && distanceFromAnchor >= 0f
+                && distanceFromAnchor <= Math.max(STATIONARY_RADIUS_METERS, accuracy);
+    }
+
+    public enum Stillness { SAME_SPOT, MOVED, UNKNOWN }
+
+    /**
+     * How a new fix relates to the still period's first fix. A vague fix only counts as a move
+     * when even its error circle cannot reach the resting spot; otherwise it proves nothing, so
+     * a burst of poor indoor Wi-Fi fixes does not switch GPS back on.
+     */
+    public static Stillness compareToAnchor(float distanceFromAnchor, float accuracy) {
+        if (sameSpot(distanceFromAnchor, accuracy)) return Stillness.SAME_SPOT;
+        if (!Float.isFinite(distanceFromAnchor) || !Float.isFinite(accuracy) || accuracy < 0f) return Stillness.UNKNOWN;
+        if (provesStill(accuracy)) return Stillness.MOVED;
+        return distanceFromAnchor > accuracy + STATIONARY_RADIUS_METERS ? Stillness.MOVED : Stillness.UNKNOWN;
+    }
+
+    /** True once the user has stayed in one spot long enough that GPS can rest. */
+    public static boolean isStationary(long stillForMs, float speedMps) {
+        float speed = Float.isFinite(speedMps) && speedMps > 0f ? speedMps : 0f;
+        return stillForMs >= STATIONARY_AFTER_MS && speed < STATIONARY_MAX_SPEED_MPS;
+    }
+
+    /**
+     * The tier to run at. A user who is not moving rests (no GPS) unless a change may be due: a
+     * place or trip in its uncertain boundary band, or on a side not yet acted on. Only precise
+     * fixes can settle those. While the phone is held quiet and the user is moving, GPS stays on
+     * for a prompt exit.
+     */
+    public static Tier chooseTier(Tier byDistance, boolean holdingQuiet, boolean stationary, boolean transitionPending) {
+        if (stationary && !transitionPending) return Tier.REST;
+        if (holdingQuiet) return Tier.NEAR;
+        return byDistance;
+    }
+
+    /**
+     * Whether to move the leash geofence to the current fix. [distanceFromCentre] is infinite when
+     * no leash is set yet.
+     */
+    public static boolean leashDue(float distanceFromCentre, long sinceLastMoveMs, float accuracy) {
+        if (!Float.isFinite(accuracy) || accuracy < 0f || accuracy > LEASH_MAX_ACCURACY_METERS) return false;
+        if (!Float.isFinite(distanceFromCentre)) return true;
+        return distanceFromCentre > LEASH_MOVE_METERS && sinceLastMoveMs >= LEASH_MIN_INTERVAL_MS;
     }
 
     public static String distanceLabel(float distance, float radius, float accuracy) {
