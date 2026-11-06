@@ -254,7 +254,6 @@ fun HushMap(
             )
         }
         if (maxZoom != null) {
-            if (zoomCap.defaultMax == null) zoomCap.defaultMax = m.maxZoomLevel
             m.setMaxZoomPreference(maxZoom)
             val down = capZoomTarget(current, maxZoom)
             if (down != null) {
@@ -263,7 +262,10 @@ fun HushMap(
                 animateTo(down)
             }
         } else {
-            m.setMaxZoomPreference(zoomCap.defaultMax ?: MapLibreConstants.MAXIMUM_ZOOM.toDouble())
+            // MapLibre's own constant, not the maximum read back from the map: that reads back as
+            // 25.500000000000004, which setMaxZoomPreference rejects as out of range, leaving the cap
+            // in place (seen on device).
+            m.setMaxZoomPreference(MapLibreConstants.MAXIMUM_ZOOM.toDouble())
             val up = restoreZoomTarget(current, zoomCap.cappedAt, zoomCap.pulledFrom)
             zoomCap.pulledFrom = null
             if (up != null) animateTo(up)
@@ -312,7 +314,6 @@ fun HushMap(
 private val FIT_PADDING = 48.dp
 
 private class ZoomCap {
-    var defaultMax: Double? = null // the map's own maximum, read before the first cap
     var pulledFrom: Double? = null // zoom the cap pulled the camera down from
     var cappedAt: Double = 0.0
 }
