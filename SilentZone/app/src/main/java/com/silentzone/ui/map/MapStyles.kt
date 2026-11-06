@@ -18,6 +18,11 @@ object MapStyles {
     private const val OLA_DARK = "default-dark-standard"
     private const val OLA_SATELLITE = "default-dark-standard-satellite"
 
+    // Measured 2026-11-06: Ola's satellite TileJSON maxzoom is 14 and the imagery is about 10 m per
+    // pixel (256 px tiles; past zoom 14 they are only resampled). MapLibre draws 256 px raster
+    // tiles at tileSize 512 by default, so zoom 14 is already stretched 2x.
+    const val SATELLITE_MAX_ZOOM = 14.0
+
     fun url(useOla: Boolean, dark: Boolean, satellite: Boolean): String {
         if (!useOla) return LIBERTY
         val style = when {

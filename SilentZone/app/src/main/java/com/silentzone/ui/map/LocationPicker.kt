@@ -1,9 +1,6 @@
 package com.silentzone.ui.map
 
 import android.location.Location
-import android.os.Build
-import android.view.ViewGroup
-import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,7 +54,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,18 +66,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.silentzone.SilentZoneApp
 import com.silentzone.data.places.GeoPoint
 import com.silentzone.data.places.Suggestion
@@ -118,10 +111,7 @@ fun LocationPicker(
     onDismiss: () -> Unit,
     onConfirm: (name: String, lat: Double, lng: Double, radius: Float) -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    FullScreenDialog(onDismissRequest = onDismiss, lightSystemBars = !Hush.colors.isDark) {
         PickerContent(initial, initialName, initialRadius, radiusRange, accent, onCurrentLocation, onDismiss, onConfirm)
     }
 }
@@ -147,8 +137,6 @@ private fun PickerContent(
     var locating by remember { mutableStateOf(false) }
     var locateFailed by remember { mutableStateOf(false) }
     val currentLocation by rememberUpdatedState(onCurrentLocation)
-
-    DialogSystemBars(dark)
 
     suspend fun locate(): GeoPoint? {
         locating = true
@@ -204,10 +192,17 @@ private fun PickerContent(
                         },
                         modifier = Modifier.fillMaxSize(),
                         darkOverrides = !satellite && MapStyles.needsDarkOverrides(repo.usingOla, dark),
-                        fitRequest = state.fitRequest
+                        fitRequest = state.fitRequest,
+                        maxZoom = if (satellite) MapStyles.SATELLITE_MAX_ZOOM else null
                     )
                 }
                 CentrePin(accent)
+
+                if (satellite && state.suggestions.isEmpty()) {
+                    // Sits at the top centre, where the suggestion list goes, so it gives way to the
+                    // list; the attribution and logo are at the bottom start.
+                    SatelliteNote(Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
+                }
 
                 Column(
                     Modifier
@@ -400,6 +395,25 @@ private fun BoxScope.CentrePin(accent: Color) {
     )
 }
 
+/** Small rounded note, in the style of [MapButton], explaining the satellite zoom limit. */
+@Composable
+private fun SatelliteNote(modifier: Modifier = Modifier) {
+    Surface(
+        // Not fully round: at large font sizes the note wraps to two lines.
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 4.dp,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Text(
+            "Satellite photos can't zoom in as far.",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
+    }
+}
+
 @Composable
 private fun MapButton(
     icon: ImageVector,
@@ -530,41 +544,6 @@ private fun PlaceCard(
             ) {
                 Text("Use this place", style = MaterialTheme.typography.titleMedium)
             }
-        }
-    }
-}
-
-/** Status and navigation bar icons that suit the picker's theme (the dialog has its own window). */
-@Composable
-private fun DialogSystemBars(dark: Boolean) {
-    val view = LocalView.current
-    SideEffect {
-        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-        // The platform fits a dialog window between the bars unless told otherwise, which leaves
-        // content laid out for the full height overflowing under the navigation bar. Make the window
-        // itself full screen, with no scrim; the picker's surface fills it and its controls pad
-        // themselves with the system-bar insets (not the keyboard, so the card stays behind it).
-        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        window.setDimAmount(0f)
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.attributes = window.attributes.apply { setFitInsetsTypes(0) }
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
-            )
-        }
-        // Android 15 draws the bars transparent itself; the setters are deprecated from then on.
-        if (Build.VERSION.SDK_INT < 35) {
-            @Suppress("DEPRECATION")
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        }
-        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-        WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
         }
     }
 }

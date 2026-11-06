@@ -30,6 +30,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.constants.MapLibreConstants
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
@@ -64,6 +65,9 @@ private val POI_LAYERS = arrayOf(
  * centred on the map centre. [darkOverrides] recolours the free light style for dark mode.
  * Each new [fitRequest] above 0 animates the camera so the whole radius circle fits with 48 dp
  * padding, centred on the map centre (or on the target of a camera move still under way).
+ * A non-null [maxZoom] caps how far the user can zoom in (the camera is pulled down to it); null
+ * lifts the cap. If the camera is still at the cap, it then redoes the last fit or zoom request the
+ * cap stopped short, or else returns to the zoom the cap pulled the camera down from.
  */
 @Composable
 fun HushMap(
@@ -77,7 +81,8 @@ fun HushMap(
     onPoiTap: (name: String, point: GeoPoint) -> Unit,
     modifier: Modifier = Modifier,
     darkOverrides: Boolean = false,
-    fitRequest: Int = 0
+    fitRequest: Int = 0,
+    maxZoom: Double? = null
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -92,6 +97,7 @@ fun HushMap(
     // Target of a camera move this map started that has not come to rest yet. A second animation
     // started in the same frame (zoom, fit) would otherwise cancel the move and stay where it began.
     val pendingMove = remember { PendingMove() }
+    val zoomCap = remember { ZoomCap() }
 
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleVersion by remember { mutableIntStateOf(0) }
@@ -108,6 +114,24 @@ fun HushMap(
     val latestCamera by rememberUpdatedState(camera)
     val latestZoom by rememberUpdatedState(zoom)
     val latestRadius by rememberUpdatedState(radiusMeters)
+    val latestMaxZoom by rememberUpdatedState(maxZoom)
+
+    // Fits the radius circle, centred on the map centre (or on the target of a camera move still
+    // under way). False when there is no circle to fit.
+    fun fitRadius(m: MapLibreMap): Boolean {
+        val radius = latestRadius?.takeIf { it > 0f } ?: return false
+        val centre = pendingMove.target
+            ?: m.cameraPosition.target?.let { GeoPoint(it.latitude, it.longitude) }
+            ?: return false
+        val b = radiusBounds(centre, radius)
+        val bounds = LatLngBounds.Builder()
+            .include(LatLng(b.north, b.east))
+            .include(LatLng(b.south, b.west))
+            .build()
+        pendingMove.target = centre
+        m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, fitPaddingPx))
+        return true
+    }
 
     // Lifecycle forwarding. `reached` tracks how far the MapView has been driven so a composable
     // leaving composition can unwind exactly the remaining steps (no leaked GL surface).
@@ -231,6 +255,54 @@ fun HushMap(
                 CameraUpdateFactory.zoomTo(zoom)
             }
         )
+        // A cap stops this zoom short; it is applied in full when the cap lifts.
+        if (latestMaxZoom != null) zoomCap.zoomRequested()
+    }
+
+    // Zoom cap. MapLibre clamps every camera update, the radius fit included, to the maximum set
+    // here. Declared before the fit: a fit started in the same frame replaces the pull-down (MapLibre
+    // clamps the fit anyway), so it also replaces the zoom to restore when the cap lifts.
+    LaunchedEffect(map, maxZoom) {
+        val m = map ?: return@LaunchedEffect
+        val current = m.cameraPosition.zoom
+        val target = pendingMove.target
+        val animateTo = { z: Double ->
+            m.animateCamera(
+                if (target != null) {
+                    CameraUpdateFactory.newLatLngZoom(LatLng(target.latitude, target.longitude), z)
+                } else {
+                    CameraUpdateFactory.zoomTo(z)
+                }
+            )
+        }
+        if (maxZoom != null) {
+            m.setMaxZoomPreference(maxZoom)
+            zoomCap.cappedAt = maxZoom
+            val down = capZoomTarget(current, maxZoom)
+            if (down != null) {
+                zoomCap.pulledFrom = current
+                animateTo(down)
+            }
+        } else {
+            // MapLibre's own constant, not the maximum read back from the map: that reads back as
+            // 25.500000000000004, which setMaxZoomPreference rejects as out of range, leaving the cap
+            // in place (seen on device).
+            m.setMaxZoomPreference(MapLibreConstants.MAXIMUM_ZOOM.toDouble())
+            val action = liftAction(
+                currentZoom = current,
+                cappedAt = zoomCap.cappedAt,
+                pulledFrom = zoomCap.pulledFrom,
+                refitPending = zoomCap.refitPending,
+                zoomPending = if (zoomCap.zoomPending) latestZoom else null
+            )
+            zoomCap.lifted()
+            when (action) {
+                is LiftAction.Restore -> animateTo(action.zoom)
+                is LiftAction.ApplyZoom -> animateTo(action.zoom)
+                LiftAction.Refit -> fitRadius(m)
+                LiftAction.None -> Unit
+            }
+        }
     }
 
     // Fit the radius circle on request (declared after the camera effect so a move started in the
@@ -238,17 +310,8 @@ fun HushMap(
     LaunchedEffect(map, fitRequest) {
         val m = map ?: return@LaunchedEffect
         if (fitRequest <= 0) return@LaunchedEffect
-        val radius = latestRadius?.takeIf { it > 0f } ?: return@LaunchedEffect
-        val centre = pendingMove.target
-            ?: m.cameraPosition.target?.let { GeoPoint(it.latitude, it.longitude) }
-            ?: return@LaunchedEffect
-        val b = radiusBounds(centre, radius)
-        val bounds = LatLngBounds.Builder()
-            .include(LatLng(b.north, b.east))
-            .include(LatLng(b.south, b.west))
-            .build()
-        pendingMove.target = centre
-        m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, fitPaddingPx))
+        // A cap may stop the fit short; it is fitted again when the cap lifts.
+        if (fitRadius(m) && latestMaxZoom != null) zoomCap.refitRequested()
     }
 
     // Radius circle, centred on the map centre (kept in sync while moving by moveListener).
@@ -273,6 +336,33 @@ fun HushMap(
 }
 
 private val FIT_PADDING = 48.dp
+
+/** What a zoom cap needs to undo when it lifts (see [liftAction]). */
+private class ZoomCap {
+    var pulledFrom: Double? = null // zoom the cap pulled the camera down from
+    var cappedAt: Double = 0.0 // the cap in force, or the last one
+    var refitPending = false // a radius fit was made under the cap
+    var zoomPending = false // the zoom parameter changed under the cap
+
+    // A request made under the cap replaces whatever it pulled the camera down from.
+    fun refitRequested() {
+        pulledFrom = null
+        refitPending = true
+        zoomPending = false
+    }
+
+    fun zoomRequested() {
+        pulledFrom = null
+        zoomPending = true
+        refitPending = false
+    }
+
+    fun lifted() {
+        pulledFrom = null
+        refitPending = false
+        zoomPending = false
+    }
+}
 
 private class PendingMove {
     var target: GeoPoint? = null
