@@ -5,9 +5,9 @@ import android.media.AudioManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -112,16 +112,23 @@ private val WAVE_RADII = floatArrayOf(0.24f, 0.38f, 0.52f)
 /**
  * Hush's signature: a sound source and its waves. Ringing, the waves breathe outward; on
  * vibrate they are broken (dashed); quiet, they fold away into one flat line.
- * The fold and the pulse are read only while drawing, so the loop never recomposes. The pulse
- * pauses where it is while folded, so nothing jumps; under reduce motion the waves hold still.
+ * The fold, the dashes, the pulse and [color] are read only while drawing, so neither the loop nor
+ * an animated colour recomposes it. Between ringing and vibrate the gaps open and close on the
+ * fold's clock. The pulse pauses where it is while folded, so nothing jumps; under reduce motion
+ * the waves hold still.
  */
 @Composable
-fun SoundGlyph(mode: GlyphMode, color: Color, modifier: Modifier = Modifier) {
+fun SoundGlyph(mode: GlyphMode, color: ColorProducer, modifier: Modifier = Modifier) {
     val reduceMotion = LocalReduceMotion.current
     val folded = animateFloatAsState(
         targetValue = if (mode == GlyphMode.QUIET) 1f else 0f,
         animationSpec = hushTween(MotionDuration.Hero, MotionEasing.Standard),
         label = "fold"
+    )
+    val broken = animateFloatAsState(
+        targetValue = if (mode == GlyphMode.VIBRATE) 1f else 0f,
+        animationSpec = hushTween(MotionDuration.Hero, MotionEasing.Standard),
+        label = "dashes"
     )
     val phase = remember { Animatable(STILL_PHASE) }
     val waving = !reduceMotion && mode != GlyphMode.QUIET
@@ -140,20 +147,31 @@ fun SoundGlyph(mode: GlyphMode, color: Color, modifier: Modifier = Modifier) {
             val h = size.height
             val center = Offset(size.width * 0.22f, h / 2f)
             val strokeWidth = h * 0.07f
-            val waveStroke = Stroke(
+            val dash = strokeWidth * 1.2f
+            val gap = strokeWidth * 1.1f
+            val solidStroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            val brokenStroke = Stroke(
                 width = strokeWidth,
                 cap = StrokeCap.Round,
-                pathEffect = if (mode == GlyphMode.VIBRATE) {
-                    PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 1.2f, strokeWidth * 1.1f))
-                } else {
-                    null
-                }
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, gap))
             )
             val lineStart = center.x + h * 0.2f
             val lineEnd = center.x + h * 0.52f
             onDrawBehind {
+                val color = color()
                 val fold = folded.value
                 val pulse = phase.value
+                val b = broken.value
+                // Only the morph itself builds a stroke per frame; at rest both are cached.
+                val waveStroke = when {
+                    b <= 0f -> solidStroke
+                    b >= 1f -> brokenStroke
+                    else -> Stroke(
+                        width = strokeWidth,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash + gap * (1f - b), gap * b))
+                    )
+                }
                 drawCircle(color, radius = h * 0.1f, center = center)
 
                 val sweep = 100f * (1f - fold)
@@ -189,9 +207,30 @@ fun SoundGlyph(mode: GlyphMode, color: Color, modifier: Modifier = Modifier) {
     )
 }
 
+/** Past this, in multiples of a zone's radius, the "you" dot leaves the glyph. */
+private const val YOU_SHOWN_WITHIN = 3f
+
+/** How far out the "you" dot may sit, in ring radii, so it stays inside the glyph. */
+private const val YOU_MAX_RATIO = 1.45f
+
+/**
+ * Where the "you" dot sits, in ring radii from the zone's centre (x right, y down), or null when it
+ * isn't shown: the zone is paused, there is no fix, or the user is too far away.
+ */
+internal fun youDotOffset(radiusMeters: Float, distanceMeters: Float?, bearingDegrees: Float?, paused: Boolean): Offset? {
+    if (paused || distanceMeters == null || bearingDegrees == null) return null
+    val effective = ProximityPolicy.effectiveRadius(radiusMeters)
+    if (distanceMeters >= effective * YOU_SHOWN_WITHIN) return null
+    val ratio = (distanceMeters / effective).coerceAtMost(YOU_MAX_RATIO)
+    val angle = Math.toRadians((bearingDegrees - 90f).toDouble())
+    return Offset((ratio * cos(angle)).toFloat(), (ratio * sin(angle)).toFloat())
+}
+
 /**
  * A zone drawn as what it is: a circle on the ground. Filled when the phone is quiet there,
  * dashed when paused, and — when you are nearby — a dot shows where you stand relative to it.
+ * Pausing breaks the ring into dashes and resuming closes it again; the dot glides from fix to fix
+ * and fades as it crosses into or out of range. All of it is read only while drawing.
  */
 @Composable
 fun RadiusGlyph(
@@ -205,57 +244,91 @@ fun RadiusGlyph(
 ) {
     val colors = Hush.colors
     // Paused stays legible (at least 3:1); the dashes say "paused", not a faded colour.
-    val ring = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else colors.quiet
+    val idle = MaterialTheme.colorScheme.onSurfaceVariant
     val you = MaterialTheme.colorScheme.onSurface
-    Canvas(modifier.size(size)) {
-        val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val r = this.size.minDimension * 0.34f
-        if (quiet) drawCircle(colors.quiet.copy(alpha = 0.28f), radius = r, center = c)
-        drawCircle(
-            color = ring,
-            radius = r,
-            center = c,
-            style = Stroke(
-                width = 1.5.dp.toPx(),
-                pathEffect = if (paused) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null
-            )
-        )
-        drawCircle(ring, radius = 2.dp.toPx(), center = c)
-        if (!paused && distanceMeters != null && bearingDegrees != null) {
-            val effective = ProximityPolicy.effectiveRadius(radiusMeters)
-            val ratio = (distanceMeters / effective).coerceAtMost(1.45f)
-            if (distanceMeters < effective * 3f) {
-                val angle = Math.toRadians((bearingDegrees - 90f).toDouble())
-                val p = Offset(c.x + (r * ratio * cos(angle)).toFloat(), c.y + (r * ratio * sin(angle)).toFloat())
-                drawCircle(you, radius = 3.dp.toPx(), center = p)
-            }
+    val reduceMotion = LocalReduceMotion.current
+    val pause = animateFloatAsState(if (paused) 1f else 0f, hushTween(MotionDuration.Medium), label = "paused")
+    val fill = animateFloatAsState(if (quiet) 1f else 0f, hushTween(MotionDuration.Medium), label = "quiet")
+
+    val target = youDotOffset(radiusMeters, distanceMeters, bearingDegrees, paused)
+    val youAlpha = animateFloatAsState(if (target != null) 1f else 0f, hushTween(MotionDuration.Medium), label = "you")
+    val youAt = remember { Animatable(target ?: Offset.Zero, Offset.VectorConverter) }
+    LaunchedEffect(target, reduceMotion) {
+        if (target == null) return@LaunchedEffect
+        // A hidden dot appears where the user is now; a shown one glides there. Moving the point,
+        // not the bearing, means no long way round from 359° to 1°.
+        if (reduceMotion || youAlpha.value == 0f) {
+            youAt.snapTo(target)
+        } else {
+            youAt.animateTo(target, tween(MotionDuration.Hero, easing = MotionEasing.EmphasizedDecelerate))
         }
     }
+
+    Spacer(
+        modifier.size(size).drawWithCache {
+            val c = Offset(this.size.width / 2f, this.size.height / 2f)
+            val r = this.size.minDimension * 0.34f
+            val line = 1.5.dp.toPx()
+            val dash = 4.dp.toPx()
+            val gap = 3.dp.toPx()
+            val solid = Stroke(width = line)
+            val dashed = Stroke(width = line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, gap)))
+            val centreDot = 2.dp.toPx()
+            val youDot = 3.dp.toPx()
+            onDrawBehind {
+                val p = pause.value
+                val ring = lerp(colors.quiet, idle, p)
+                val f = fill.value
+                if (f > 0f) drawCircle(colors.quiet.copy(alpha = 0.28f * f), radius = r, center = c)
+                // Only the morph builds a stroke per frame; at rest both are cached.
+                val stroke = when {
+                    p <= 0f -> solid
+                    p >= 1f -> dashed
+                    else -> Stroke(width = line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash + gap * (1f - p), gap * p)))
+                }
+                drawCircle(ring, radius = r, center = c, style = stroke)
+                drawCircle(ring, radius = centreDot, center = c)
+                val a = youAlpha.value
+                if (a > 0f) drawCircle(you.copy(alpha = you.alpha * a), radius = youDot, center = c + youAt.value * r)
+            }
+        }
+    )
 }
 
-/** Vertical route line ending at the destination. */
+/**
+ * Vertical route line ending at the destination. Arming lights it in brass and drops a dot into
+ * the destination ring; arriving fills the ring from its centre.
+ */
 @Composable
 fun RouteGlyph(armed: Boolean, arrived: Boolean, modifier: Modifier = Modifier, size: Dp = 44.dp) {
     val brass = Hush.colors.arrival
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val tint = if (armed || arrived) brass else muted
-    Canvas(modifier.size(size)) {
-        val x = this.size.width / 2f
-        val top = this.size.height * 0.16f
-        val bottom = this.size.height * 0.7f
-        drawLine(
-            tint.copy(alpha = 0.55f), Offset(x, top), Offset(x, bottom),
-            strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-        )
-        drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, top))
-        if (arrived) {
-            drawCircle(tint, radius = 7.dp.toPx(), center = Offset(x, bottom))
-        } else {
-            drawCircle(tint, radius = 6.dp.toPx(), center = Offset(x, bottom), style = Stroke(2.dp.toPx()))
-            if (armed) drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, bottom))
+    val lit = animateFloatAsState(if (armed || arrived) 1f else 0f, hushTween(MotionDuration.Quick), label = "lit")
+    val dot = animateFloatAsState(if (armed && !arrived) 1f else 0f, hushSpring(), label = "armed")
+    val reached = animateFloatAsState(if (arrived) 1f else 0f, hushSpring(), label = "arrived")
+    Spacer(
+        modifier.size(size).drawWithCache {
+            val x = this.size.width / 2f
+            val start = Offset(x, this.size.height * 0.16f)
+            val end = Offset(x, this.size.height * 0.7f)
+            val routeWidth = 2.dp.toPx()
+            val route = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+            val ring = Stroke(2.dp.toPx())
+            val ringRadius = 6.dp.toPx()
+            val filledRadius = 7.dp.toPx()
+            val dotRadius = 2.5.dp.toPx()
+            onDrawBehind {
+                val tint = lerp(muted, brass, lit.value)
+                drawLine(tint.copy(alpha = 0.55f), start, end, strokeWidth = routeWidth, cap = StrokeCap.Round, pathEffect = route)
+                drawCircle(tint, radius = dotRadius, center = start)
+                val f = reached.value
+                if (f < 1f) drawCircle(tint.copy(alpha = tint.alpha * (1f - f)), radius = ringRadius, center = end, style = ring)
+                if (f > 0f) drawCircle(tint, radius = filledRadius * f, center = end)
+                val d = dot.value
+                if (d > 0f) drawCircle(tint, radius = dotRadius * d, center = end)
+            }
         }
-    }
+    )
 }
 
 /** Rows that belong together share one container, separated by inset hairlines. */

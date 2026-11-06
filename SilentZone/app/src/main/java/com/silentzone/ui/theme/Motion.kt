@@ -11,6 +11,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -126,6 +127,17 @@ fun <T> hushSpring(
 fun hushFadeThrough(): ContentTransform =
     fadeIn(hushTween(MotionDuration.FadeThroughIn, MotionEasing.EmphasizedDecelerate, MotionDuration.FadeThroughOut)) togetherWith
         fadeOut(hushTween(MotionDuration.FadeThroughOut, MotionEasing.EmphasizedAccelerate))
+
+/**
+ * This transform with its change of size on the Settle spring, so whatever sits below the content
+ * glides to its new place. [clip] hides content that is larger than the size mid-change.
+ */
+@Composable
+@ReadOnlyComposable
+fun ContentTransform.settlingSize(clip: Boolean = false): ContentTransform {
+    val spec = hushSpring<IntSize>(visibilityThreshold = IntSize.VisibilityThreshold)
+    return ContentTransform(targetContentEnter, initialContentExit, targetContentZIndex, SizeTransform(clip) { _, _ -> spec })
+}
 
 /** For AnimatedVisibility: content unfolds into place and fades in, so nothing below it jumps. */
 @Composable

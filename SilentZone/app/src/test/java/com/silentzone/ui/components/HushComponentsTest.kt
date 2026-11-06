@@ -132,4 +132,39 @@ class HushComponentsTest {
         assertEquals(100f, thumbStart(position = 1f, cellSize = 100f, trackSize = 300f, mirrored = true), 0f)
         assertEquals(0f, thumbStart(position = 2f, cellSize = 100f, trackSize = 300f, mirrored = true), 0f)
     }
+
+    // --- "You" dot ---
+
+    @Test
+    fun youDotSitsOnTheBearingFromTheCentre() {
+        // Due east (90°), exactly on the edge of a 150 m zone: one ring radius to the right.
+        val dot = youDotOffset(radiusMeters = 150f, distanceMeters = 150f, bearingDegrees = 90f, paused = false)!!
+        assertEquals(1f, dot.x, 0.0001f)
+        assertEquals(0f, dot.y, 0.0001f)
+        // Due north is up, which is negative y on screen.
+        val north = youDotOffset(radiusMeters = 150f, distanceMeters = 75f, bearingDegrees = 0f, paused = false)!!
+        assertEquals(0f, north.x, 0.0001f)
+        assertEquals(-0.5f, north.y, 0.0001f)
+    }
+
+    @Test
+    fun youDotStaysInsideTheGlyph() {
+        val far = youDotOffset(radiusMeters = 150f, distanceMeters = 400f, bearingDegrees = 180f, paused = false)!!
+        assertEquals(1.45f, far.y, 0.0001f)
+    }
+
+    @Test
+    fun youDotHidesWhenPausedUnlocatedOrFarAway() {
+        assertEquals(null, youDotOffset(150f, 50f, 90f, paused = true))
+        assertEquals(null, youDotOffset(150f, null, 90f, paused = false))
+        assertEquals(null, youDotOffset(150f, 50f, null, paused = false))
+        assertEquals(null, youDotOffset(150f, 450f, 90f, paused = false))
+    }
+
+    @Test
+    fun youDotUsesTheZonesWorkingRadius() {
+        // Radii under 100 m are treated as 100 m, so 100 m away is on the edge.
+        val dot = youDotOffset(radiusMeters = 50f, distanceMeters = 100f, bearingDegrees = 90f, paused = false)!!
+        assertEquals(1f, dot.x, 0.0001f)
+    }
 }

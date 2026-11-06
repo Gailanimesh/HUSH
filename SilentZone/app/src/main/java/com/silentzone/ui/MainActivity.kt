@@ -3,24 +3,34 @@ package com.silentzone.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.animation.PathInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.splashscreen.SplashScreen
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.ui.dashboard.DashboardScreen
 import com.silentzone.ui.dashboard.DashboardViewModel
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.theme.HushTheme
+import com.silentzone.ui.theme.MotionDuration
+import com.silentzone.ui.theme.isDark
+import com.silentzone.ui.theme.readReduceMotion
+import com.silentzone.ui.theme.windowBackground
 
 class MainActivity : ComponentActivity() {
 
@@ -64,9 +74,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        paintWindowInHushTheme()
+        liftSplashWhenReady(splash)
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -79,6 +91,36 @@ class MainActivity : ComponentActivity() {
                     onPickRingtone = ::pickRingtone
                 )
             }
+        }
+    }
+
+    /**
+     * The window shows for a moment before Compose draws, on every recreation (rotation, fold,
+     * resize). Its colour comes from the system theme, so paint it in Hush's own instead; otherwise
+     * Hush set to dark on a light phone flashes white each time.
+     */
+    private fun paintWindowInHushTheme() {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val dark = viewModel.themeMode.value.isDark(systemDark)
+        window.setBackgroundDrawable(ColorDrawable(windowBackground(dark).toArgb()))
+    }
+
+    /**
+     * Keeps the splash up until Home's lists have loaded, so nobody with saved places sees "No quiet
+     * places yet" flash by, but never longer than [DashboardViewModel.LOAD_WAIT_MS]. The splash then
+     * fades as Home rises into place, unless motion is reduced.
+     */
+    private fun liftSplashWhenReady(splash: SplashScreen) {
+        val giveUpAt = SystemClock.uptimeMillis() + DashboardViewModel.LOAD_WAIT_MS
+        splash.setKeepOnScreenCondition { !viewModel.listsLoaded.value && SystemClock.uptimeMillis() < giveUpAt }
+        if (readReduceMotion(this)) return
+        splash.setOnExitAnimationListener { provider ->
+            provider.view.animate()
+                .alpha(0f)
+                .setDuration(MotionDuration.Medium.toLong())
+                .setInterpolator(PathInterpolator(0.3f, 0f, 0.8f, 0.15f)) // EmphasizedAccelerate: an exit
+                .withEndAction { provider.remove() }
+                .start()
         }
     }
 

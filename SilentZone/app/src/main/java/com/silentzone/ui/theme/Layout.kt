@@ -70,3 +70,47 @@ fun Modifier.contentWidth(max: Dp = MaxContentWidth): Modifier =
         .wrapContentWidth(Alignment.CenterHorizontally)
         .widthIn(max = max)
         .fillMaxWidth()
+
+/**
+ * How far a column of at most [max] sits from the left and right of a [width]-wide window: the inset
+ * on that side, plus an even share of whatever is left over the cap, so the column is centred
+ * between the insets.
+ */
+internal fun centredColumnGaps(width: Dp, left: Dp, right: Dp, max: Dp = MaxContentWidth): Pair<Dp, Dp> {
+    val spare = ((width - left - right - max) / 2).coerceAtLeast(0.dp)
+    return (left + spare) to (right + spare)
+}
+
+/**
+ * [contentWidth] for a lazy list, whose items can't centre themselves: side padding that keeps the
+ * list's content clear of [insets] and, on wide windows, caps it at [max] and centres it. [width] is
+ * the list's own width. The insets are read when the list measures, so a change to them re-lays out
+ * the list without recomposing it. Top and bottom are left to the caller.
+ */
+class ContentColumnPadding(
+    private val width: Dp,
+    private val insets: PaddingValues,
+    private val max: Dp = MaxContentWidth
+) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = gaps(layoutDirection).first
+
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = gaps(layoutDirection).second
+
+    override fun calculateTopPadding(): Dp = 0.dp
+
+    override fun calculateBottomPadding(): Dp = 0.dp
+
+    private fun gaps(layoutDirection: LayoutDirection) = centredColumnGaps(
+        width,
+        insets.calculateLeftPadding(layoutDirection),
+        insets.calculateRightPadding(layoutDirection),
+        max
+    )
+
+    override fun equals(other: Any?): Boolean =
+        other is ContentColumnPadding && other.width == width && other.insets == insets && other.max == max
+
+    override fun hashCode(): Int = (31 * width.hashCode() + insets.hashCode()) * 31 + max.hashCode()
+
+    override fun toString(): String = "ContentColumnPadding(width=$width, insets=$insets, max=$max)"
+}

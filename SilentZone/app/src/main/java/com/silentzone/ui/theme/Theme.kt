@@ -16,11 +16,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
+
+/** Whether this mode draws Hush dark, given whether the system is dark. */
+fun AppThemeMode.isDark(systemDark: Boolean): Boolean = when (this) {
+    AppThemeMode.SYSTEM -> systemDark
+    AppThemeMode.DARK -> true
+    AppThemeMode.LIGHT -> false
+}
 
 private val DarkScheme = darkColorScheme(
     primary = LilacGlow,
@@ -115,11 +123,7 @@ fun HushTheme(
     navigationBarScrim: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val dark = when (themeMode) {
-        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-        AppThemeMode.DARK -> true
-        AppThemeMode.LIGHT -> false
-    }
+    val dark = themeMode.isDark(isSystemInDarkTheme())
     val reduceMotion = rememberReduceMotion()
 
     // The bars follow Hush's theme, not the system's: both the icons and, on Android 8–9, the
@@ -152,6 +156,12 @@ fun HushTheme(
         )
     }
 }
+
+/**
+ * The page colour, for the window behind Compose. It shows for a moment whenever the activity is
+ * recreated (rotation, fold, resize), so it must follow Hush's theme, not the system's.
+ */
+fun windowBackground(dark: Boolean): Color = if (dark) DarkScheme.background else LightScheme.background
 
 object Hush {
     val colors: HushColors
