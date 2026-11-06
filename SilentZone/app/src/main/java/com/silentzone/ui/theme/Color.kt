@@ -49,8 +49,19 @@ data class HushColors(
     val arrivalContainer: Color,
     val alert: Color,
     val alertContainer: Color,
+    /** Separates rows and fields. Too faint to be the only edge of a control. */
     val hairline: Color,
     val raised: Color,
+    /**
+     * The recessed fill behind a choice: the segmented track, a slider's inactive track. It is
+     * translucent, so it reads one step deeper on the page and on sheets alike (about 1.25:1).
+     */
+    val track: Color,
+    /**
+     * The outline of a control that must be found without its fill, such as an unselected chip.
+     * At least 3:1 against the page and sheets in both themes, unlike [hairline].
+     */
+    val edge: Color,
     val isDark: Boolean
 )
 
@@ -65,6 +76,8 @@ internal val DarkHushColors = HushColors(
     alertContainer = EmberDeep,
     hairline = Seam,
     raised = PlumRaised,
+    track = Chalk.copy(alpha = 0.1f),
+    edge = Dusk.copy(alpha = 0.75f),
     isDark = true
 )
 
@@ -79,6 +92,8 @@ internal val LightHushColors = HushColors(
     alertContainer = EmberWash,
     hairline = Thread,
     raised = PaperRaised,
+    track = Ink.copy(alpha = 0.1f),
+    edge = Slate.copy(alpha = 0.75f),
     isDark = false
 )
 
