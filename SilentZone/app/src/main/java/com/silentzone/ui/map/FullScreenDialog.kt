@@ -7,8 +7,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentDialog
+import androidx.activity.addCallback
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -48,13 +51,27 @@ internal fun FullScreenDialog(
     val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
 
     val (dialog, composeView) = remember(hostView) {
-        val dialog = ComponentDialog(hostView.context, android.R.style.Theme_DeviceDefault_NoActionBar)
+        // Theme.Hush's own parents, both non-floating. Platform UI in the window (the text toolbar,
+        // MapLibre's attribution dialog) follows the theme as it was when the dialog opened.
+        val theme = if (lightSystemBars) {
+            android.R.style.Theme_Material_Light_NoActionBar
+        } else {
+            android.R.style.Theme_Material_NoActionBar
+        }
+        val dialog = ComponentDialog(hostView.context, theme)
         val composeView = ComposeView(dialog.context).apply {
             // A saved-state key of its own; with no id it would clash with the activity's root view.
+            // Nothing is restored from it: by design the picker does not survive the activity being
+            // recreated (its callers hold it open with a plain remember).
             id = View.generateViewId()
             // Carries the Hush theme and the other composition locals over from the caller.
             setParentCompositionContext(parentComposition)
-            setContent { currentContent() }
+            setContent {
+                // So a BackHandler inside registers with this window, which gets the back presses.
+                CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dialog) {
+                    currentContent()
+                }
+            }
         }
         dialog.setContentView(composeView)
 
@@ -68,8 +85,11 @@ internal fun FullScreenDialog(
             setViewTreeSavedStateRegistryOwner(hostView.findViewTreeSavedStateRegistryOwner())
             setViewTreeOnBackPressedDispatcherOwner(dialog)
         }
+        // Back asks the caller, as with Compose's Dialog; the window goes only when the caller drops
+        // this composable. The callback takes precedence over the platform's own cancel on back.
+        dialog.onBackPressedDispatcher.addCallback { currentOnDismissRequest() }
+        dialog.setCancelable(true)
         dialog.setCanceledOnTouchOutside(false)
-        dialog.setOnCancelListener { currentOnDismissRequest() }
 
         // Also after setContentView, which applies the theme's window attributes.
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)

@@ -1,7 +1,9 @@
 package com.silentzone.places
 
 import com.silentzone.data.places.GeoPoint
+import com.silentzone.ui.map.LiftAction
 import com.silentzone.ui.map.capZoomTarget
+import com.silentzone.ui.map.liftAction
 import com.silentzone.ui.map.radiusBounds
 import com.silentzone.ui.map.restoreZoomTarget
 import com.silentzone.ui.map.shouldApplyZoom
@@ -71,5 +73,54 @@ class MapCameraSyncTest {
     @Test
     fun liftingCapDoesNothingWhenNothingWasPulledDown() {
         assertNull(restoreZoomTarget(currentZoom = 14.0, cappedZoom = 14.0, previousZoom = null))
+    }
+
+    @Test
+    fun liftAfterFitWhileCappedRefitsInsteadOfRestoring() {
+        assertEquals(
+            LiftAction.Refit,
+            liftAction(currentZoom = 14.0, cappedAt = 14.0, pulledFrom = 16.5, refitPending = true, zoomPending = null)
+        )
+    }
+
+    @Test
+    fun liftAfterZoomParamChangeWhileCappedAppliesNewZoom() {
+        assertEquals(
+            LiftAction.ApplyZoom(16.0),
+            liftAction(currentZoom = 14.0, cappedAt = 14.0, pulledFrom = 17.0, refitPending = false, zoomPending = 16.0)
+        )
+        // A zoom request at or under the cap was never stopped short.
+        assertEquals(
+            LiftAction.None,
+            liftAction(currentZoom = 14.0, cappedAt = 14.0, pulledFrom = null, refitPending = false, zoomPending = 12.0)
+        )
+    }
+
+    @Test
+    fun liftWithNothingPendingRestoresPulledFrom() {
+        assertEquals(
+            LiftAction.Restore(16.5),
+            liftAction(currentZoom = 14.0, cappedAt = 14.0, pulledFrom = 16.5, refitPending = false, zoomPending = null)
+        )
+        assertEquals(
+            LiftAction.None,
+            liftAction(currentZoom = 14.0, cappedAt = 14.0, pulledFrom = null, refitPending = false, zoomPending = null)
+        )
+    }
+
+    @Test
+    fun liftAfterUserZoomedDoesNothing() {
+        assertEquals(
+            LiftAction.None,
+            liftAction(currentZoom = 12.0, cappedAt = 14.0, pulledFrom = 16.5, refitPending = false, zoomPending = null)
+        )
+        assertEquals(
+            LiftAction.None,
+            liftAction(currentZoom = 12.0, cappedAt = 14.0, pulledFrom = null, refitPending = true, zoomPending = null)
+        )
+        assertEquals(
+            LiftAction.None,
+            liftAction(currentZoom = 12.0, cappedAt = 14.0, pulledFrom = null, refitPending = false, zoomPending = 16.0)
+        )
     }
 }

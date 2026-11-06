@@ -66,7 +66,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -196,9 +198,9 @@ private fun PickerContent(
                 }
                 CentrePin(accent)
 
-                if (satellite) {
-                    // Sits at the top centre. A suggestion list, when shown, is drawn after it and
-                    // so covers it; the attribution and logo are at the bottom start.
+                if (satellite && state.suggestions.isEmpty()) {
+                    // Sits at the top centre, where the suggestion list goes, so it gives way to the
+                    // list; the attribution and logo are at the bottom start.
                     SatelliteNote(Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
                 }
 
@@ -397,13 +399,14 @@ private fun BoxScope.CentrePin(accent: Color) {
 @Composable
 private fun SatelliteNote(modifier: Modifier = Modifier) {
     Surface(
-        shape = CircleShape,
+        // Not fully round: at large font sizes the note wraps to two lines.
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shadowElevation = 4.dp,
-        modifier = modifier
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         Text(
-            "Satellite photos only go this close.",
+            "Satellite photos can't zoom in as far.",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
