@@ -52,9 +52,20 @@ object TrackingCoordinator {
         val armedAlarms = db.travelAlarmDao().getArmedAlarms()
         Log.d(TAG, "reconcile($reason): ${activeZones.size} zones, ${armedAlarms.size} alarms")
 
-        if (!hasBackgroundLocation(app)) {
-            // Without "Allow all the time" nothing can run from the background; the visible
-            // activity starts tracking itself when opened.
+        // Without "Allow all the time", or with location off, places and trips can't react while
+        // Hush is closed. Say so, or the user won't know until a place fails them.
+        val canWatch = hasBackgroundLocation(app)
+        if ((activeZones.isNotEmpty() || armedAlarms.isNotEmpty()) &&
+            (!canWatch || !LocationHelper(app).isLocationEnabled())
+        ) {
+            BackgroundHealth.notifyPausedIfDue(app, System.currentTimeMillis())
+        } else {
+            BackgroundHealth.clearPaused(app)
+        }
+        if (!canWatch) {
+            // Nothing can run from the background; the visible activity starts tracking itself
+            // when opened. (With location merely off, the tracker below keeps its request and
+            // resumes the moment location comes back.)
             return@withContext
         }
 

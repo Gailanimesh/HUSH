@@ -176,6 +176,29 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     private val _dismissedSteps = MutableStateFlow(prefs.getStringSet(KEY_DISMISSED_STEPS, emptySet()).orEmpty())
     val dismissedSteps: StateFlow<Set<String>> = _dismissedSteps.asStateFlow()
 
+    /**
+     * Permissions the user refused for good: Android no longer shows its prompt, so the setup
+     * card explains the way through Settings instead of a button that does nothing.
+     */
+    private val _blockedSteps = MutableStateFlow(prefs.getStringSet(KEY_BLOCKED_STEPS, emptySet()).orEmpty())
+    val blockedSteps: StateFlow<Set<String>> = _blockedSteps.asStateFlow()
+
+    fun markStepBlocked(step: com.silentzone.ui.permission.SetupStep) {
+        val next = _blockedSteps.value + step.name
+        if (next == _blockedSteps.value) return
+        _blockedSteps.value = next
+        prefs.edit().putStringSet(KEY_BLOCKED_STEPS, next).apply()
+    }
+
+    /** Forget refusals for steps that are no longer pending (granted in Settings). */
+    private fun pruneBlockedSteps(status: PermissionStatus) {
+        val pending = status.pendingSteps.map { it.name }.toSet()
+        val next = _blockedSteps.value.filterTo(mutableSetOf()) { it in pending }
+        if (next == _blockedSteps.value) return
+        _blockedSteps.value = next
+        prefs.edit().putStringSet(KEY_BLOCKED_STEPS, next).apply()
+    }
+
     fun dismissStep(step: com.silentzone.ui.permission.SetupStep) {
         if (step.required) return
         val next = _dismissedSteps.value + step.name
@@ -264,6 +287,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     /** Called from onResume: permissions and sound can change while we were away. */
     fun refresh() {
         _permissions.value = PermissionHandler.checkPermissions(getApplication())
+        pruneBlockedSteps(_permissions.value)
         _ringer.value = readRinger()
         viewModelScope.launch { locationHelper.getCurrentLocation()?.let { _fallbackLocation.value = it } }
     }
@@ -443,6 +467,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     companion object {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_DISMISSED_STEPS = "dismissed_setup_steps"
+        private const val KEY_BLOCKED_STEPS = "blocked_setup_steps"
         private const val FRESH_FOR_SAVE_MS = 2 * 60_000L
         val CATEGORY_LABELS = linkedMapOf(
             CategoryRule.CATEGORY_WORSHIP to "Worship",

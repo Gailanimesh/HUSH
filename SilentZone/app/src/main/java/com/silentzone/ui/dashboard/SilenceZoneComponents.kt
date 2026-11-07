@@ -44,7 +44,9 @@ fun ZoneRow(
     userLocation: Location?,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
-    onRestoreSound: () -> Unit
+    onRestoreSound: () -> Unit,
+    /** Hush can't watch places right now (location off or not allowed all the time). */
+    cantWatch: Boolean = false
 ) {
     val geo = remember(userLocation, zone.latitude, zone.longitude) {
         distanceAndBearing(userLocation, zone.latitude, zone.longitude)
@@ -99,6 +101,7 @@ fun ZoneRow(
                     Text("Restore sound", style = MaterialTheme.typography.labelMedium, color = colors.quiet)
                 }
             }
+            cantWatch -> StatusText("Not watched until setup is done", colors.alert)
             geo != null -> StatusText("${ProximityPolicy.formatDistance(geo.first)} away", MaterialTheme.colorScheme.onSurfaceVariant)
             else -> StatusText("Watching", MaterialTheme.colorScheme.onSurfaceVariant)
         }

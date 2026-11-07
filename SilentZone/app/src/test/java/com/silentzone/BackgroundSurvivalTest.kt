@@ -7,6 +7,7 @@ import com.silentzone.location.ProximityPolicy.Tier
 import com.silentzone.ui.permission.PermissionStatus
 import com.silentzone.ui.permission.PhoneMaker
 import com.silentzone.ui.permission.PhoneMakerSettings
+import com.silentzone.ui.permission.Readiness
 import com.silentzone.ui.permission.SetupStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +88,8 @@ class BackgroundSurvivalTest {
         assertTrue(realme.body.contains("Allow background activity"))
         // The exact labels on realme UI 4.0 (Android 13): App info → Battery usage.
         assertTrue(realme.body.contains("Allow auto-launch"))
+        // Realme force-stops the app when these switches change (seen on the user's RMX3392).
+        assertTrue(realme.body.contains("open it again afterwards"))
         val stopped = PhoneMakerSettings.guide(PhoneMaker.COLOROS, "Realme", stopped = true)
         assertEquals("Your Realme stopped Hush", stopped.title)
     }
@@ -124,6 +127,36 @@ class BackgroundSurvivalTest {
         assertTrue(SetupStep.BACKGROUND_RESTRICTED.required)
         assertTrue(SetupStep.PHONE_MAKER.required)
         assertEquals(listOf(SetupStep.BATTERY), status(battery = false).pendingSteps)
+    }
+
+    @Test fun headlineKnowsWhenHushCannotWork() {
+        assertEquals(Readiness.READY, status().readiness)
+        assertEquals(Readiness.AT_RISK, status(battery = false).readiness)
+        assertEquals(Readiness.AT_RISK, status(maker = true).readiness)
+        assertEquals(Readiness.PAUSED, status().copy(hasBackgroundLocation = false).readiness)
+        assertEquals(Readiness.PAUSED, status().copy(isLocationEnabled = false).readiness)
+    }
+
+    @Test fun skippedOptionalStepsReturnWhenNeeded() {
+        val missingBoth = status().copy(canUseFullScreenIntent = false, hasNotificationPolicyAccess = false)
+        val skipped = setOf(SetupStep.FULL_SCREEN_ALERTS.name, SetupStep.DND_ACCESS.name)
+        assertTrue("skipped and not needed: stays away", missingBoth.visibleSteps(skipped, emptySet()).isEmpty())
+        assertEquals(
+            "a trip is armed: lock-screen alarms come back",
+            listOf(SetupStep.FULL_SCREEN_ALERTS),
+            missingBoth.visibleSteps(skipped, setOf(SetupStep.FULL_SCREEN_ALERTS))
+        )
+        assertFalse("needed now: no Not now", PermissionStatus.canSkip(SetupStep.FULL_SCREEN_ALERTS, setOf(SetupStep.FULL_SCREEN_ALERTS)))
+        assertTrue(PermissionStatus.canSkip(SetupStep.DND_ACCESS, emptySet()))
+        assertFalse("required steps never skip", PermissionStatus.canSkip(SetupStep.BATTERY, emptySet()))
+    }
+
+    @Test fun pausedNoticeAtMostOnceADay() {
+        val day = 24 * 60 * 60 * 1000L
+        assertTrue("never shown", BackgroundHealth.pausedNoticeDue(0L, 1_000L))
+        assertFalse(BackgroundHealth.pausedNoticeDue(10_000L, 10_000L + day - 1))
+        assertTrue(BackgroundHealth.pausedNoticeDue(10_000L, 10_000L + day))
+        assertTrue("clock moved back", BackgroundHealth.pausedNoticeDue(10_000L, 5_000L))
     }
 
     @Test fun backgroundStepsComeInOrderAfterNotifications() {

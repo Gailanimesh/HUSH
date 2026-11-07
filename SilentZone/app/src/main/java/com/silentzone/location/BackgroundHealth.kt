@@ -15,6 +15,8 @@ object BackgroundHealth {
     private const val KEY_WANTED = "tracking_wanted"
     private const val KEY_VENDOR_DONE = "vendor_step_done"
     private const val KEY_INTERRUPTED_AT = "interrupted_at"
+    private const val KEY_PAUSED_NOTICE_AT = "paused_notice_at"
+    private const val PAUSED_NOTICE_EVERY_MS = 24 * 60 * 60 * 1000L
 
     /** Right after a reboot or an update the tracker may legitimately still be starting. */
     const val GRACE_MS = 5 * 60 * 1000L
@@ -74,6 +76,28 @@ object BackgroundHealth {
             0L
         }
         return now - updated in 0 until GRACE_MS
+    }
+
+    /**
+     * Places or trips are on but Hush can't watch them (location off or not allowed all the
+     * time): tell the user, at most once a day, since they may not open Hush for weeks.
+     */
+    fun notifyPausedIfDue(context: Context, now: Long) {
+        val prefs = prefs(context)
+        if (!pausedNoticeDue(prefs.getLong(KEY_PAUSED_NOTICE_AT, 0L), now)) return
+        prefs.edit().putLong(KEY_PAUSED_NOTICE_AT, now).apply()
+        com.silentzone.alarm.TravelAlarmNotifier(context).showTrackingPaused()
+    }
+
+    fun pausedNoticeDue(lastShownAt: Long, now: Long): Boolean =
+        lastShownAt <= 0L || now - lastShownAt >= PAUSED_NOTICE_EVERY_MS || now < lastShownAt
+
+    /** Tracking works again: clear the notice so the next pause is announced at once. */
+    fun clearPaused(context: Context) {
+        val prefs = prefs(context)
+        if (prefs.getLong(KEY_PAUSED_NOTICE_AT, 0L) == 0L) return
+        prefs.edit().remove(KEY_PAUSED_NOTICE_AT).apply()
+        com.silentzone.alarm.TravelAlarmNotifier(context).cancelTrackingPaused()
     }
 
     /** When Hush last found its tracker stopped, or 0. */

@@ -17,6 +17,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.silentzone.location.BackgroundHealth
 
+enum class Readiness {
+    /** Everything Hush needs to work with the app closed is in place. */
+    READY,
+    /** Hush can watch places, but the phone may stop it in the background. */
+    AT_RISK,
+    /** Hush cannot watch places at all (location off, or not allowed all the time). */
+    PAUSED
+}
+
 /** One thing Hush needs from the system, in the order the user should grant them. */
 enum class SetupStep(val required: Boolean) {
     LOCATION_SERVICES(required = true),
@@ -68,7 +77,26 @@ data class PermissionStatus(
     val requiredStepsRemaining: Int
         get() = pendingSteps.count { it.required }
 
+    /** How sure Hush can be that places and trips react while it is closed. */
+    val readiness: Readiness
+        get() = when {
+            !canRunInBackground -> Readiness.PAUSED
+            isBackgroundRestricted || !isBatteryOptimizationIgnored || phoneMakerStepPending -> Readiness.AT_RISK
+            else -> Readiness.READY
+        }
+
+    /**
+     * The steps to show, most important first. Required steps always show. An optional step the
+     * user skipped with "Not now" comes back while something they set up needs it ([neededNow]):
+     * lock-screen alarms while a trip is armed, Do Not Disturb access for a Silent or DND place.
+     */
+    fun visibleSteps(dismissed: Set<String>, neededNow: Set<SetupStep>): List<SetupStep> =
+        pendingSteps.filter { it.required || it.name !in dismissed || it in neededNow }
+
     companion object {
+        /** A step can be put off only if it is optional and nothing the user set up needs it now. */
+        fun canSkip(step: SetupStep, neededNow: Set<SetupStep>): Boolean = !step.required && step !in neededNow
+
         val Unknown = PermissionStatus(
             isLocationEnabled = true, hasFineLocation = true, hasBackgroundLocation = true,
             hasNotificationPermission = true, canUseFullScreenIntent = true,

@@ -55,7 +55,7 @@ object PhoneMakerSettings {
             "$brand phones close apps in the background on their own, even after Android allows them."
         }
         return when (maker) {
-            PhoneMaker.COLOROS -> Guide(title, "$why In App info, open Battery usage and turn on Allow background activity and Allow auto-launch. On older versions, auto-launch is under Settings → App management.", "Open App info")
+            PhoneMaker.COLOROS -> Guide(title, "$why In App info, open Battery usage and turn on Allow background activity and Allow auto-launch. On older versions, auto-launch is under Settings → App management. $brand closes Hush when you change these, so open it again afterwards.", "Open App info")
             PhoneMaker.XIAOMI -> Guide(title, "$why In App info, turn on Autostart, then open Battery saver and choose No restrictions.", "Open App info")
             PhoneMaker.VIVO -> Guide(title, "$why Turn on Autostart for Hush, and in App info → Battery allow high background power use.", "Open settings")
             PhoneMaker.HUAWEI -> Guide(title, "$why In App launch, set Hush to Manage manually and keep all three switches on.", "Open settings")
