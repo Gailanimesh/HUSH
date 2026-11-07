@@ -22,6 +22,7 @@ import com.silentzone.data.places.GeoPoint
 import com.silentzone.data.places.Place
 import com.silentzone.data.places.PlacesException
 import com.silentzone.data.places.SmartCategoryManager
+import com.silentzone.location.BackgroundHealth
 import com.silentzone.location.LocationMonitorController
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.location.RealtimeLocationService
@@ -29,6 +30,7 @@ import com.silentzone.location.TrackingCoordinator
 import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.permission.PermissionStatus
+import com.silentzone.ui.permission.PhoneMakerSettings
 import com.silentzone.ui.theme.AppThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -201,6 +203,29 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     private val _dismissedSteps = MutableStateFlow(prefs.getStringSet(KEY_DISMISSED_STEPS, emptySet()).orEmpty())
     val dismissedSteps: StateFlow<Set<String>> = _dismissedSteps.asStateFlow()
 
+    /**
+     * Permissions the user refused for good: Android no longer shows its prompt, so the setup
+     * card explains the way through Settings instead of a button that does nothing.
+     */
+    private val _blockedSteps = MutableStateFlow(prefs.getStringSet(KEY_BLOCKED_STEPS, emptySet()).orEmpty())
+    val blockedSteps: StateFlow<Set<String>> = _blockedSteps.asStateFlow()
+
+    fun markStepBlocked(step: com.silentzone.ui.permission.SetupStep) {
+        val next = _blockedSteps.value + step.name
+        if (next == _blockedSteps.value) return
+        _blockedSteps.value = next
+        prefs.edit().putStringSet(KEY_BLOCKED_STEPS, next).apply()
+    }
+
+    /** Forget refusals for steps that are no longer pending (granted in Settings). */
+    private fun pruneBlockedSteps(status: PermissionStatus) {
+        val pending = status.pendingSteps.map { it.name }.toSet()
+        val next = _blockedSteps.value.filterTo(mutableSetOf()) { it in pending }
+        if (next == _blockedSteps.value) return
+        _blockedSteps.value = next
+        prefs.edit().putStringSet(KEY_BLOCKED_STEPS, next).apply()
+    }
+
     fun dismissStep(step: com.silentzone.ui.permission.SetupStep) {
         if (step.required) return
         val next = _dismissedSteps.value + step.name
@@ -224,7 +249,28 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var scanJob: Job? = null
 
+    /** Opens the phone maker's background settings; the step then counts as done. */
+    fun openPhoneMakerSettings(context: Context) {
+        BackgroundHealth.markVendorStepDone(getApplication())
+        PhoneMakerSettings.current()?.let { PhoneMakerSettings.open(context, it) }
+            ?: PermissionHandler.openAppSettings(context)
+        _permissions.value = PermissionHandler.checkPermissions(getApplication())
+    }
+
     init {
+        // Before anything restarts the tracker: if it should have been running but isn't, the
+        // phone stopped it while Hush was closed. That re-opens the phone-maker step.
+        if (BackgroundHealth.checkOnOpen(
+                application,
+                canRunInBackground = _permissions.value.canRunInBackground,
+                trackerRunning = BackgroundHealth.isTrackerRunning(application),
+                now = System.currentTimeMillis()
+            )
+        ) {
+            android.util.Log.w("DashboardViewModel", "Background tracker had been stopped while Hush was closed")
+            _permissions.value = PermissionHandler.checkPermissions(application)
+        }
+
         ContextCompat.registerReceiver(
             application, soundReceiver,
             IntentFilter().apply {
@@ -243,7 +289,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
         // Keep the realtime service in step with what is enabled.
         viewModelScope.launch {
-            combine(zones, alarms) { z, a -> z.count { it.isActive } to a.count { it.isArmed && !it.hasTriggeredThisTrip } }
+            // Straight from Room, not the StateFlows: their empty placeholder would stop a healthy
+            // tracker on every app open before the real lists load.
+            combine(zoneRepo.manualZones, alarmRepo.allAlarms) { z, a -> z.count { it.isActive } to a.count { it.isArmed && !it.hasTriggeredThisTrip } }
                 .distinctUntilChanged()
                 .collect { (zoneCount, alarmCount) ->
                     LocationMonitorController.syncMonitoringState(getApplication(), zoneCount, alarmCount)
@@ -266,6 +314,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     /** Called from onResume: permissions and sound can change while we were away. */
     fun refresh() {
         _permissions.value = PermissionHandler.checkPermissions(getApplication())
+        pruneBlockedSteps(_permissions.value)
         _ringer.value = readRinger()
         viewModelScope.launch { locationHelper.getCurrentLocation()?.let { _fallbackLocation.value = it } }
     }
@@ -470,6 +519,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
         private const val KEY_THEME = "theme_mode"
         private const val KEY_DISMISSED_STEPS = "dismissed_setup_steps"
+        private const val KEY_BLOCKED_STEPS = "blocked_setup_steps"
         private const val FRESH_FOR_SAVE_MS = 2 * 60_000L
         val CATEGORY_LABELS = linkedMapOf(
             CategoryRule.CATEGORY_WORSHIP to "Worship",

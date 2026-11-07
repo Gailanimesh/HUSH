@@ -1,6 +1,7 @@
 package com.silentzone.ui.dashboard
 
 import android.location.Location
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -86,12 +87,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.data.places.GeoPoint
+import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.components.EmptyMessage
 import com.silentzone.ui.components.GroupedList
 import com.silentzone.ui.components.HushPrimaryButton
 import com.silentzone.ui.components.RowDivider
 import com.silentzone.ui.map.LocationPicker
 import com.silentzone.ui.permission.PermissionHandler
+import com.silentzone.ui.permission.PermissionStatus
+import com.silentzone.ui.permission.PhoneMakerSettings
+import com.silentzone.ui.permission.Readiness
 import com.silentzone.ui.permission.SetupStep
 import com.silentzone.ui.theme.ContentColumnPadding
 import com.silentzone.ui.theme.Hush
@@ -136,6 +141,7 @@ fun DashboardScreen(
     val sound by viewModel.soundState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val dismissedSteps by viewModel.dismissedSteps.collectAsStateWithLifecycle()
+    val blockedSteps by viewModel.blockedSteps.collectAsStateWithLifecycle()
     val location by viewModel.userLocation.collectAsStateWithLifecycle()
     val ringingId by viewModel.ringingAlarmId.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -162,7 +168,14 @@ fun DashboardScreen(
 
     // safeDrawing without the keyboard: Home has no text field, and a sheet's keyboard mustn't move it.
     val safeBars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    val step = permissions.pendingSteps.firstOrNull { it.required || it.name !in dismissedSteps }
+    // Optional steps the user skipped come back while something they set up needs them.
+    val neededNow = buildSet {
+        if (alarms.any { it.isArmed && !it.hasTriggeredThisTrip }) add(SetupStep.FULL_SCREEN_ALERTS)
+        if (zones.any { it.isActive && ZoneSoundMode.normalize(it.targetMode) != ZoneSoundMode.VIBRATE }) add(SetupStep.DND_ACCESS)
+    }
+    val visibleSteps = permissions.visibleSteps(dismissedSteps, neededNow)
+    val step = visibleSteps.firstOrNull()
+    val cantWatch = permissions.readiness == Readiness.PAUSED
     val tabsIndex = if (step != null) 2 else 1
     val currentTabsIndex by rememberUpdatedState(tabsIndex)
     val tabsPinned by remember(listState, density) {
@@ -214,6 +227,11 @@ fun DashboardScreen(
     }
 
     fun runStep(step: SetupStep) {
+        if (step.name in blockedSteps) {
+            // Android won't show its prompt again; only Settings can grant it now.
+            PermissionHandler.openAppSettings(context)
+            return
+        }
         when (step) {
             SetupStep.LOCATION_SERVICES -> PermissionHandler.openLocationSettings(context)
             SetupStep.PRECISE_LOCATION -> onRequestLocationPermissions()
@@ -221,7 +239,9 @@ fun DashboardScreen(
             SetupStep.NOTIFICATIONS -> onRequestNotificationPermission()
             SetupStep.FULL_SCREEN_ALERTS -> PermissionHandler.openFullScreenIntentSettings(context)
             SetupStep.DND_ACCESS -> PermissionHandler.openNotificationPolicySettings(context)
-            SetupStep.BATTERY -> PermissionHandler.openBatteryOptimizationSettings(context)
+            SetupStep.BACKGROUND_RESTRICTED -> PermissionHandler.openAppSettings(context)
+            SetupStep.BATTERY -> PermissionHandler.requestBatteryExemption(context)
+            SetupStep.PHONE_MAKER -> viewModel.openPhoneMakerSettings(context)
         }
     }
 
@@ -269,6 +289,7 @@ fun DashboardScreen(
                             HeroPanel(
                                 sound = sound,
                                 activeZones = zones.count { it.isActive },
+                                readiness = permissions.readiness,
                                 trip = alarms.firstOrNull { it.isArmed && !it.hasTriggeredThisTrip },
                                 ringingTrip = alarms.firstOrNull { it.id == ringingId },
                                 location = location,
@@ -287,7 +308,13 @@ fun DashboardScreen(
                         if (step != null) {
                             item(key = SETUP_KEY) {
                                 SetupCard(
-                                    view = SetupView(step, remaining = permissions.pendingSteps.count { it.required || it.name !in dismissedSteps }),
+                                    view = SetupView(
+                                        step = step,
+                                        remaining = visibleSteps.size,
+                                        phoneMakerStopped = permissions.phoneMakerStoppedHush,
+                                        blocked = step.name in blockedSteps,
+                                        canSkip = PermissionStatus.canSkip(step, neededNow)
+                                    ),
                                     onAction = { runStep(it) },
                                     onSkip = viewModel::dismissStep,
                                     modifier = Modifier.homeItem(this, motion)
@@ -312,7 +339,8 @@ fun DashboardScreen(
                                 onToggle = viewModel::setZoneActive,
                                 onRestore = viewModel::restoreSoundNow,
                                 onAdd = ::newZone,
-                                onBrowse = { selectTab(HomeTab.NEARBY) }
+                                onBrowse = { selectTab(HomeTab.NEARBY) },
+                                cantWatch = cantWatch
                             )
                             HomeTab.TRIPS -> tripsSection(
                                 alarms = alarms,
@@ -320,7 +348,8 @@ fun DashboardScreen(
                                 motion = motion,
                                 onOpen = { editor = Editor.Alarm(AlarmDraft.from(it)) },
                                 onToggle = viewModel::setAlarmArmed,
-                                onAdd = ::newTrip
+                                onAdd = ::newTrip,
+                                cantWatch = cantWatch
                             )
                             HomeTab.NEARBY -> nearbySection(
                                 selectedCategories = categories,
@@ -480,17 +509,60 @@ private data class MapSeed(val lat: Double?, val lng: Double?, val radius: Float
 
 private data class StepCopy(val title: String, val body: String, val action: String)
 
-private fun copyFor(step: SetupStep) = when (step) {
+/**
+ * Copy once the user has refused a permission for good: Android won't show its prompt again, so
+ * say what stops working and exactly where in Settings to turn it back on.
+ */
+private fun blockedCopyFor(step: SetupStep): StepCopy? = when (step) {
+    SetupStep.PRECISE_LOCATION -> StepCopy(
+        "Location is off for Hush",
+        "Without it Hush can't tell when you reach a place or a stop, and Android won't ask again. In Settings, open Permissions → Location, choose Allow all the time and turn on Use precise location.",
+        "Open settings"
+    )
+    SetupStep.BACKGROUND_LOCATION -> StepCopy(
+        "Location only while Hush is open",
+        "So your places and trips stop working as soon as you close Hush. In Settings, open Permissions → Location and choose Allow all the time.",
+        "Open settings"
+    )
+    SetupStep.NOTIFICATIONS -> StepCopy(
+        "Notifications are off for Hush",
+        "Trip alarms can't ring or show on your lock screen without them. In Settings, turn on notifications for Hush.",
+        "Open settings"
+    )
+    else -> null
+}
+
+private fun copyFor(step: SetupStep, phoneMakerStopped: Boolean, blocked: Boolean): StepCopy =
+    (if (blocked) blockedCopyFor(step) else null) ?: when (step) {
     SetupStep.LOCATION_SERVICES -> StepCopy("Turn on location", "Hush can't tell where you are while location is off.", "Open location settings")
     SetupStep.PRECISE_LOCATION -> StepCopy("Allow precise location", "Places can be as small as one building, so Hush needs your exact position.", "Allow")
     SetupStep.BACKGROUND_LOCATION -> StepCopy("Allow location all the time", "This keeps places and trips working while Hush is closed. On the next screen, choose \"Allow all the time\".", "Continue")
     SetupStep.NOTIFICATIONS -> StepCopy("Allow notifications", "Arrival alarms need them, and Hush uses them to tell you when your phone goes quiet.", "Allow")
     SetupStep.FULL_SCREEN_ALERTS -> StepCopy("Allow lock-screen alarms", "Lets an arrival alarm fill the screen while your phone is locked.", "Open settings")
     SetupStep.DND_ACCESS -> StepCopy("Allow Do Not Disturb access", "Needed for Silent and Do Not Disturb places. Without it, those places use vibrate.", "Open settings")
-    SetupStep.BATTERY -> StepCopy("Let Hush run in the background", "Some phones stop apps to save battery. Find Hush in the list and choose \"Don't optimise\".", "Open battery settings")
+    SetupStep.BACKGROUND_RESTRICTED -> StepCopy("Battery use for Hush is Restricted", "Android won't run Hush while it's closed, so places and trips stop working. In App info, open Battery and choose Unrestricted.", "Open App info")
+    SetupStep.BATTERY -> StepCopy("Keep Hush running in the background", "Otherwise Android pauses Hush to save battery, and places and trips only react once you open it. Hush uses GPS only near your places.", "Allow")
+    SetupStep.PHONE_MAKER -> {
+        val maker = PhoneMakerSettings.current()
+        if (maker == null) {
+            StepCopy("Let Hush run in the background", "Make sure your phone's battery settings don't close Hush.", "Open App info")
+        } else {
+            val guide = PhoneMakerSettings.guide(maker, PhoneMakerSettings.brandName(Build.MANUFACTURER, Build.BRAND), phoneMakerStopped)
+            StepCopy(guide.title, guide.body, guide.action)
+        }
+    }
 }
 
-private data class SetupView(val step: SetupStep, val remaining: Int)
+private data class SetupView(
+    val step: SetupStep,
+    val remaining: Int,
+    val phoneMakerStopped: Boolean,
+    val blocked: Boolean,
+    val canSkip: Boolean
+) {
+    /** The card's words change wholesale with any of these; only then do they swap. */
+    val copyKey get() = Triple(step, blocked, phoneMakerStopped)
+}
 
 private val SetupRise = 6.dp
 
@@ -508,8 +580,8 @@ private fun SetupCard(view: SetupView, onAction: (SetupStep) -> Unit, onSkip: (S
         shape = MaterialTheme.shapes.medium,
         modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
     ) {
-        AnimatedContent(view, transitionSpec = { swap }, contentKey = { it.step }, label = "setup") { shown ->
-            val copy = copyFor(shown.step)
+        AnimatedContent(view, transitionSpec = { swap }, contentKey = { it.copyKey }, label = "setup") { shown ->
+            val copy = copyFor(shown.step, shown.phoneMakerStopped, shown.blocked)
             val accent = if (shown.step.required) Hush.colors.alert else Hush.colors.quiet
             Column(Modifier.padding(20.dp)) {
                 Text(
@@ -535,7 +607,7 @@ private fun SetupCard(view: SetupView, onAction: (SetupStep) -> Unit, onSkip: (S
                         textStyle = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                    if (!shown.step.required) {
+                    if (shown.canSkip) {
                         TextButton(onClick = { onSkip(shown.step) }, modifier = Modifier.align(Alignment.CenterVertically)) {
                             Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -556,7 +628,8 @@ private fun LazyListScope.placesSection(
     onToggle: (SilenceZone, Boolean) -> Unit,
     onRestore: (SilenceZone) -> Unit,
     onAdd: () -> Unit,
-    onBrowse: () -> Unit
+    onBrowse: () -> Unit,
+    cantWatch: Boolean
 ) {
     if (zones.isEmpty()) {
         item(key = "places-empty") {
@@ -586,7 +659,8 @@ private fun LazyListScope.placesSection(
                     userLocation = location,
                     onOpen = { onOpen(zone) },
                     onToggle = { onToggle(zone, it) },
-                    onRestoreSound = { onRestore(zone) }
+                    onRestoreSound = { onRestore(zone) },
+                    cantWatch = cantWatch
                 )
                 GroupDivider(visible = index < zones.lastIndex)
             }
@@ -600,7 +674,8 @@ private fun LazyListScope.tripsSection(
     motion: HomeMotion,
     onOpen: (TravelAlarm) -> Unit,
     onToggle: (TravelAlarm, Boolean) -> Unit,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    cantWatch: Boolean
 ) {
     if (alarms.isEmpty()) {
         item(key = "trips-empty") {
@@ -634,7 +709,8 @@ private fun LazyListScope.tripsSection(
                     alarm = alarm,
                     userLocation = location,
                     onOpen = { onOpen(alarm) },
-                    onToggle = { onToggle(alarm, it) }
+                    onToggle = { onToggle(alarm, it) },
+                    cantWatch = cantWatch
                 )
                 GroupDivider(visible = index < alarms.lastIndex)
             }

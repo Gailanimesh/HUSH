@@ -151,6 +151,38 @@ class GeofenceManager(private val context: Context) {
         }
     }
 
+    /**
+     * The leash: an EXIT geofence centred on the user. If the live tracker has been stopped and the
+     * user walks or drives out of it, Play Services wakes Hush, which is one of the events Android
+     * allows to restart a foreground service from the background. Re-adding the same request id
+     * replaces the old circle.
+     */
+    fun setLeash(latitude: Double, longitude: Double) {
+        if (!hasRequiredPermissions()) return
+        val fence = Geofence.Builder()
+            .setRequestId(GeofenceBroadcastReceiver.LEASH_ID)
+            .setCircularRegion(latitude, longitude, com.silentzone.location.ProximityPolicy.LEASH_RADIUS_METERS)
+            .setExpirationDuration(Geofence.NEVER_EXPIRE)
+            .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_EXIT)
+            .build()
+        // No initial trigger: the user is inside the circle it was just drawn around.
+        val request = GeofencingRequest.Builder().setInitialTrigger(0).addGeofence(fence).build()
+        try {
+            geofencingClient.addGeofences(request, geofencePendingIntent)
+                .addOnFailureListener { e -> Log.w(TAG, "Could not set the leash geofence", e) }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "SecurityException setting the leash geofence", e)
+        }
+    }
+
+    fun removeLeash() {
+        try {
+            geofencingClient.removeGeofences(listOf(GeofenceBroadcastReceiver.LEASH_ID))
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not remove the leash geofence: ${e.message}")
+        }
+    }
+
     fun removeSilenceZoneGeofence(zoneId: Long) {
         val requestId = "zone_$zoneId"
         try {

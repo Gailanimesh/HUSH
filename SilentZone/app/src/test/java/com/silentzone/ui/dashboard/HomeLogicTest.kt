@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.dp
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.sound.ZoneSoundMode
+import com.silentzone.ui.permission.Readiness
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +75,32 @@ class HomeLogicTest {
         assertEquals(before.kind, after.kind)
     }
 
+    @Test
+    fun heroSaysPlainlyWhenSetupStopsHush() {
+        val paused = heroCopy(sound(), activeZones = 2, readiness = Readiness.PAUSED)
+        assertEquals("Paused. Hush can't watch your places or trips until you finish the step below.", paused.detail)
+        assertEquals(Readiness.PAUSED, paused.caution)
+        assertEquals(HeroKind.RINGER, paused.kind)
+
+        val atRisk = heroCopy(sound(), activeZones = 0, readiness = Readiness.AT_RISK, tripArmed = true)
+        assertEquals(
+            "Your phone may stop Hush in the background. Finish the step below so places and trips keep working.",
+            atRisk.detail
+        )
+    }
+
+    @Test
+    fun heroCautionNeedsSomethingToWatchAndYieldsToQuiet() {
+        // Nothing on to watch: the usual invitation, no warning.
+        val idle = heroCopy(sound(), activeZones = 0, readiness = Readiness.PAUSED)
+        assertEquals("Save a place and Hush will quiet your phone whenever you're there.", idle.detail)
+        assertEquals(null, idle.caution)
+        // Already quiet at a place: that is what the hero is about.
+        val quiet = heroCopy(sound(quiet = listOf(zone("Library"))), activeZones = 1, readiness = Readiness.PAUSED)
+        assertEquals("Vibrate until you leave. Your earlier settings come back after.", quiet.detail)
+        assertEquals(null, heroCopy(sound(), activeZones = 1, readiness = Readiness.READY).caution)
+    }
+
     // --- Row status ---
 
     @Test
@@ -91,6 +118,20 @@ class HomeLogicTest {
         assertEquals(TripStatus.OFF, tripStatus(trip.copy(isArmed = false), located = true))
         assertEquals(TripStatus.DISTANCE, tripStatus(trip, located = true))
         assertEquals(TripStatus.ON, tripStatus(trip, located = false))
+    }
+
+    @Test
+    fun rowsSayWhenSetupStopsHushWatching() {
+        assertEquals(ZoneStatus.UNWATCHED, zoneStatus(zone("A"), located = true, cantWatch = true))
+        // Paused and quiet places say so first.
+        assertEquals(ZoneStatus.PAUSED, zoneStatus(zone("A", active = false), located = true, cantWatch = true))
+        assertEquals(ZoneStatus.QUIET, zoneStatus(zone("A", quiet = true), located = true, cantWatch = true))
+
+        val trip = TravelAlarm(name = "Indiranagar Metro", latitude = 12.97, longitude = 77.64)
+        assertEquals(TripStatus.WONT_RING, tripStatus(trip, located = true, cantWatch = true))
+        // Only an armed trip warns.
+        assertEquals(TripStatus.OFF, tripStatus(trip.copy(isArmed = false), located = true, cantWatch = true))
+        assertEquals(TripStatus.ARRIVED, tripStatus(trip.copy(hasTriggeredThisTrip = true), located = true, cantWatch = true))
     }
 
     // --- Pinned tabs and the status scrim ---

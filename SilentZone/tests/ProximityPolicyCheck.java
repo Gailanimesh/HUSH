@@ -43,6 +43,14 @@ public class ProximityPolicyCheck {
         check(!ProximityPolicy.usableForNearby(301f, 0L), "Nearby rejects poor accuracy");
         check(!ProximityPolicy.usableForNearby(50f, 300_001L), "Nearby rejects old fix");
         check(!ProximityPolicy.usableForNearby(null, 0L), "Nearby rejects missing accuracy");
+        check(!ProximityPolicy.isStationary(179_999L, 0f), "Not still before three minutes");
+        check(ProximityPolicy.isStationary(180_000L, 0f), "Still after three minutes");
+        check(ProximityPolicy.compareToAnchor(200f, 400f) == ProximityPolicy.Stillness.UNKNOWN, "Vague fix proves nothing");
+        check(ProximityPolicy.compareToAnchor(45f, 10f) == ProximityPolicy.Stillness.MOVED, "Precise fix off the spot is a move");
+        check(ProximityPolicy.chooseTier(ProximityPolicy.Tier.NEAR, false, true, false) == ProximityPolicy.Tier.REST, "GPS rests when still");
+        check(ProximityPolicy.chooseTier(ProximityPolicy.Tier.NEAR, false, true, true) == ProximityPolicy.Tier.NEAR, "No rest on an uncertain edge");
+        check(ProximityPolicy.leashDue(Float.POSITIVE_INFINITY, 0L, 20f), "First leash");
+        check(!ProximityPolicy.leashDue(800f, 60_000L, 20f), "Leash not re-centred too often");
         System.out.println(checks + " production policy checks passed");
     }
 }

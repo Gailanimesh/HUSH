@@ -52,11 +52,12 @@ fun zoneSummary(zone: SilenceZone): String {
 }
 
 /** What a place's status line says. The line animates only when this changes, never for a new distance. */
-internal enum class ZoneStatus { PAUSED, QUIET, DISTANCE, WATCHING }
+internal enum class ZoneStatus { PAUSED, QUIET, UNWATCHED, DISTANCE, WATCHING }
 
-internal fun zoneStatus(zone: SilenceZone, located: Boolean): ZoneStatus = when {
+internal fun zoneStatus(zone: SilenceZone, located: Boolean, cantWatch: Boolean = false): ZoneStatus = when {
     !zone.isActive -> ZoneStatus.PAUSED
     zone.currentlySilenced -> ZoneStatus.QUIET
+    cantWatch -> ZoneStatus.UNWATCHED
     located -> ZoneStatus.DISTANCE
     else -> ZoneStatus.WATCHING
 }
@@ -68,7 +69,9 @@ fun ZoneRow(
     userLocation: Location?,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
-    onRestoreSound: () -> Unit
+    onRestoreSound: () -> Unit,
+    /** Hush can't watch places right now (location off or not allowed all the time). */
+    cantWatch: Boolean = false
 ) {
     val geo = remember(userLocation, zone.latitude, zone.longitude) {
         distanceAndBearing(userLocation, zone.latitude, zone.longitude)
@@ -104,7 +107,7 @@ fun ZoneRow(
         Spacer(Modifier.height(2.dp))
         RowSummary(zoneSummary(zone))
         Spacer(Modifier.height(2.dp))
-        AnimatedContent(zoneStatus(zone, located = geo != null), transitionSpec = { statusSwap }, label = "zoneStatus") { status ->
+        AnimatedContent(zoneStatus(zone, located = geo != null, cantWatch = cantWatch), transitionSpec = { statusSwap }, label = "zoneStatus") { status ->
             when (status) {
                 ZoneStatus.PAUSED -> StatusText("Paused", MaterialTheme.colorScheme.onSurfaceVariant)
                 // "Restore sound" moves under "Quiet now" when both won't fit on one line.
@@ -118,6 +121,7 @@ fun ZoneRow(
                         Text("Restore sound", style = MaterialTheme.typography.labelMedium, color = colors.quiet, maxLines = 1)
                     }
                 }
+                ZoneStatus.UNWATCHED -> StatusText("Not watched until setup is done", colors.alert)
                 ZoneStatus.DISTANCE -> StatusText(
                     geo?.let { "${ProximityPolicy.formatDistance(it.first)} away" }.orEmpty(),
                     MaterialTheme.colorScheme.onSurfaceVariant

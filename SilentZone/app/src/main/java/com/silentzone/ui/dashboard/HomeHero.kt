@@ -78,6 +78,7 @@ import com.silentzone.ui.components.HushPrimaryButton
 import com.silentzone.ui.components.RouteGlyph
 import com.silentzone.ui.components.SoundGlyph
 import com.silentzone.ui.components.glyphModeFor
+import com.silentzone.ui.permission.Readiness
 import com.silentzone.ui.theme.AppThemeMode
 import com.silentzone.ui.theme.FigureStyle
 import com.silentzone.ui.theme.Hush
@@ -94,10 +95,18 @@ private val HeroShape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.d
 
 internal enum class HeroKind { QUIET, DND, SILENT, VIBRATE, RINGER }
 
-/** What the hero says. Only a new [kind] animates the words; a new name or count just updates. */
-internal data class HeroCopy(val kind: HeroKind, val headline: String, val detail: String)
+/**
+ * What the hero says. Only a new [kind] animates the words; a new name or count just updates. The
+ * detail also swaps when a [caution] about setup appears or goes.
+ */
+internal data class HeroCopy(val kind: HeroKind, val headline: String, val detail: String, val caution: Readiness? = null)
 
-internal fun heroCopy(sound: SoundState, activeZones: Int): HeroCopy {
+internal fun heroCopy(
+    sound: SoundState,
+    activeZones: Int,
+    readiness: Readiness = Readiness.READY,
+    tripArmed: Boolean = false
+): HeroCopy {
     val quiet = sound.quietZones
     if (quiet.isNotEmpty()) {
         val first = quiet.first()
@@ -120,12 +129,19 @@ internal fun heroCopy(sound: SoundState, activeZones: Int): HeroCopy {
         sound.ringerMode == AudioManager.RINGER_MODE_VIBRATE -> HeroKind.VIBRATE to "On vibrate"
         else -> HeroKind.RINGER to "Ringer on"
     }
+    val watching = activeZones > 0 || tripArmed
+    // Never promise what Hush can't do: say plainly when setup below blocks it.
+    val caution = readiness.takeIf { watching && it != Readiness.READY }
     val detail = when {
+        caution == Readiness.PAUSED ->
+            "Paused. Hush can't watch your places or trips until you finish the step below."
+        caution == Readiness.AT_RISK ->
+            "Your phone may stop Hush in the background. Finish the step below so places and trips keep working."
         activeZones == 1 -> "Hush will quiet it at your saved place."
         activeZones > 1 -> "Hush will quiet it at $activeZones saved places."
         else -> "Save a place and Hush will quiet your phone whenever you're there."
     }
-    return HeroCopy(kind, headline, detail)
+    return HeroCopy(kind, headline, detail, caution)
 }
 
 /**
@@ -158,6 +174,7 @@ private fun Modifier.bleed(padding: PaddingValues): Modifier = layout { measurab
 internal fun HeroPanel(
     sound: SoundState,
     activeZones: Int,
+    readiness: Readiness,
     trip: TravelAlarm?,
     ringingTrip: TravelAlarm?,
     location: Location?,
@@ -174,7 +191,7 @@ internal fun HeroPanel(
 ) {
     val colors = Hush.colors
     val quiet = sound.quietZones.isNotEmpty()
-    val copy = heroCopy(sound, activeZones)
+    val copy = heroCopy(sound, activeZones, readiness, tripArmed = trip != null)
     val glyphColor = animateStateColor(if (quiet) colors.quiet else MaterialTheme.colorScheme.onSurface)
     val glyphMode = if (motion.glyphWaiting) GlyphMode.QUIET else glyphModeFor(sound.ringerMode, quiet || sound.dndOn)
     val largeText = LocalDensity.current.fontScale > 1.3f
@@ -317,7 +334,7 @@ private fun HeroHeadline(copy: HeroCopy, style: TextStyle, modifier: Modifier = 
 @Composable
 private fun HeroDetail(copy: HeroCopy) {
     val swap = heroTextSwap()
-    AnimatedContent(targetState = copy, transitionSpec = { swap }, contentKey = { it.kind }, label = "detail") { shown ->
+    AnimatedContent(targetState = copy, transitionSpec = { swap }, contentKey = { it.kind to it.caution }, label = "detail") { shown ->
         Text(shown.detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

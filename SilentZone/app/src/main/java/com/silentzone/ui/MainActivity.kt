@@ -25,7 +25,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.ui.dashboard.DashboardScreen
 import com.silentzone.ui.dashboard.DashboardViewModel
-import com.silentzone.ui.permission.PermissionHandler
+import com.silentzone.ui.permission.SetupStep
 import com.silentzone.ui.theme.HushTheme
 import com.silentzone.ui.theme.MotionDuration
 import com.silentzone.ui.theme.isDark
@@ -47,10 +47,13 @@ class MainActivity : ComponentActivity() {
         onRingtonePicked?.invoke(uri?.toString(), title)
     }
 
+    // After a refusal Android may stop showing its prompt ("don't ask again"). Rather than
+    // throwing the user into Settings unannounced, the setup card then explains the way there.
     private val foregroundLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants.values.none { it } && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            // "Don't ask again": the only way forward is the app's settings page.
-            PermissionHandler.openAppSettings(this)
+        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] != true &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
+            viewModel.markStepBlocked(SetupStep.PRECISE_LOCATION)
         }
         viewModel.refresh()
     }
@@ -59,7 +62,7 @@ class MainActivity : ComponentActivity() {
         if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         ) {
-            PermissionHandler.openAppSettings(this)
+            viewModel.markStepBlocked(SetupStep.BACKGROUND_LOCATION)
         }
         viewModel.refresh()
     }
@@ -68,7 +71,7 @@ class MainActivity : ComponentActivity() {
         if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
         ) {
-            PermissionHandler.openAppSettings(this)
+            viewModel.markStepBlocked(SetupStep.NOTIFICATIONS)
         }
         viewModel.refresh()
     }

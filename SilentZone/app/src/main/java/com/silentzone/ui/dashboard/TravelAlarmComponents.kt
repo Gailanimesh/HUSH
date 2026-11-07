@@ -25,11 +25,12 @@ fun tripSummary(alarm: TravelAlarm): String {
 }
 
 /** What a trip's status line says. The line animates only when this changes, never for a new distance. */
-internal enum class TripStatus { ARRIVED, DISTANCE, ON, OFF }
+internal enum class TripStatus { ARRIVED, WONT_RING, DISTANCE, ON, OFF }
 
-internal fun tripStatus(alarm: TravelAlarm, located: Boolean): TripStatus = when {
+internal fun tripStatus(alarm: TravelAlarm, located: Boolean, cantWatch: Boolean = false): TripStatus = when {
     alarm.hasTriggeredThisTrip -> TripStatus.ARRIVED
     !alarm.isArmed -> TripStatus.OFF
+    cantWatch -> TripStatus.WONT_RING
     located -> TripStatus.DISTANCE
     else -> TripStatus.ON
 }
@@ -39,7 +40,9 @@ fun TripRow(
     alarm: TravelAlarm,
     userLocation: Location?,
     onOpen: () -> Unit,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
+    /** Hush can't watch trips right now (location off or not allowed all the time). */
+    cantWatch: Boolean = false
 ) {
     val colors = Hush.colors
     val armed = alarm.isArmed && !alarm.hasTriggeredThisTrip
@@ -66,9 +69,10 @@ fun TripRow(
         Spacer(Modifier.height(2.dp))
         RowSummary(tripSummary(alarm))
         Spacer(Modifier.height(2.dp))
-        AnimatedContent(tripStatus(alarm, located = geo != null), transitionSpec = { statusSwap }, label = "tripStatus") { status ->
+        AnimatedContent(tripStatus(alarm, located = geo != null, cantWatch = cantWatch), transitionSpec = { statusSwap }, label = "tripStatus") { status ->
             when (status) {
                 TripStatus.ARRIVED -> StatusText("Arrived. Switch on for your next trip.", MaterialTheme.colorScheme.onSurfaceVariant)
+                TripStatus.WONT_RING -> StatusText("Won't ring until setup is done", colors.alert)
                 TripStatus.DISTANCE -> StatusText(geo?.let { "${ProximityPolicy.formatDistance(it.first)} to go" }.orEmpty(), colors.arrival)
                 TripStatus.ON -> StatusText("On", colors.arrival)
                 TripStatus.OFF -> StatusText("Off", MaterialTheme.colorScheme.onSurfaceVariant)

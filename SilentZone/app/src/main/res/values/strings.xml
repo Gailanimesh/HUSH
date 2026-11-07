@@ -33,6 +33,8 @@
     <string name="action_stop_alarm">Stop</string>
     <string name="notif_missed_title">Alarm for %1$s stopped after 10 minutes</string>
     <string name="notif_missed_text">Nobody stopped it, so Hush went quiet to save your battery.</string>
+    <string name="notif_paused_title">Hush is paused</string>
+    <string name="notif_paused_text">Location access for Hush is off, so your places and trips can\'t react. Tap to turn it back on.</string>
     <string name="alarm_screen_kicker">You\'re arriving</string>
     <string name="alarm_screen_body">You\'re inside the distance you chose to be woken at.</string>
     <string name="alarm_screen_stop">I\'m awake</string>
