@@ -31,7 +31,9 @@ fun TripRow(
     alarm: TravelAlarm,
     userLocation: Location?,
     onOpen: () -> Unit,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
+    /** Hush can't watch trips right now (location off or not allowed all the time). */
+    cantWatch: Boolean = false
 ) {
     val colors = Hush.colors
     val armed = alarm.isArmed && !alarm.hasTriggeredThisTrip
@@ -69,6 +71,7 @@ fun TripRow(
         Spacer(Modifier.height(2.dp))
         when {
             alarm.hasTriggeredThisTrip -> StatusText("Arrived. Switch on for your next trip.", MaterialTheme.colorScheme.onSurfaceVariant)
+            armed && cantWatch -> StatusText("Won't ring until setup is done", colors.alert)
             armed && geo != null -> StatusText("${ProximityPolicy.formatDistance(geo.first)} to go", colors.arrival)
             armed -> StatusText("On", colors.arrival)
             else -> StatusText("Off", MaterialTheme.colorScheme.onSurfaceVariant)

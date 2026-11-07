@@ -25,6 +25,7 @@ class TravelAlarmNotifier(context: Context) {
         const val CHANNEL_REALTIME_MONITOR = "channel_realtime_monitor"
 
         const val NOTIF_ID_SILENCE_STATUS = 1001
+        const val NOTIF_ID_TRACKING_PAUSED = 1002
         const val NOTIF_ID_TRAVEL_ALARM = 2001
         const val NOTIF_ID_MISSED_ARRIVAL = 2002
         const val NOTIF_ID_REALTIME_MONITOR = 3001
@@ -145,6 +146,25 @@ class TravelAlarmNotifier(context: Context) {
 
     fun cancelTravelAlarmNotification() {
         manager.cancel(NOTIF_ID_TRAVEL_ALARM)
+    }
+
+    /** Places or trips are on, but Hush lost the location access it needs to watch them. */
+    fun showTrackingPaused() {
+        val text = context.getString(R.string.notif_paused_text)
+        val notification = NotificationCompat.Builder(context, CHANNEL_SILENCE_ZONE)
+            .setSmallIcon(R.drawable.ic_stat_hush)
+            .setContentTitle(context.getString(R.string.notif_paused_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        post(NOTIF_ID_TRACKING_PAUSED, notification)
+    }
+
+    fun cancelTrackingPaused() {
+        manager.cancel(NOTIF_ID_TRACKING_PAUSED)
     }
 
     private fun post(id: Int, notification: Notification) {
