@@ -34,4 +34,4 @@ Hush is not directed at children under 13 and does not knowingly collect their d
 
 ## Changes and contact
 
-Changes to this policy are published in this repository. For questions, [open an issue](https://github.com/Gailanimesh/personal-projects/issues).
+Changes to this policy are published in this repository. For questions, [open an issue](https://github.com/Gailanimesh/HUSH/issues).

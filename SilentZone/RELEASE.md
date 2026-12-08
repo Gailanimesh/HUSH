@@ -61,7 +61,7 @@ place search send positions to the services that answer them:
 
 The map uses MapLibre. With an Ola key it uses Ola's styles, and switches to OpenFreeMap by itself when Ola's style fails to load. Without a key it uses OpenFreeMap's vector styles. The attribution opens from the map's (i) button, which must stay visible; on OpenFreeMap it reads "OpenFreeMap © OpenMapTiles, data © OpenStreetMap contributors".
 
-Place search uses Ola Maps when a key is set, and asks Photon alongside it for suggestions. Without a key, or when Ola answers 401, 403, 429 or a server error, it uses OpenStreetMap's Photon service, with Overpass as the backup for nearby places when Photon is down or rate-limited. Requests identify the app with its own User-Agent (`Hush/<version> (Android; +https://github.com/Gailanimesh/personal-projects)`).
+Place search uses Ola Maps when a key is set, and asks Photon alongside it for suggestions. Without a key, or when Ola answers 401, 403, 429 or a server error, it uses OpenStreetMap's Photon service, with Overpass as the backup for nearby places when Photon is down or rate-limited. Requests identify the app with its own User-Agent (`Hush/<version> (Android; +https://github.com/Gailanimesh/HUSH)`).
 
 MapLibre declares OpenGL ES 3.0 as required, so Play only offers the app to devices that have it. It also adds `ACCESS_WIFI_STATE` and `ACCESS_NETWORK_STATE` to the merged manifest.
 

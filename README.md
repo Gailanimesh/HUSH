@@ -2,7 +2,7 @@
 
 **Your phone goes quiet where it should.** Hush is a free Android app that silences your phone at the places you choose and brings your sound back when you leave. On the bus or train, it wakes you before your stop.
 
-**[Download Hush for Android](https://github.com/Gailanimesh/personal-projects/releases/latest/download/Hush.apk)** · [Website](https://gailanimesh.github.io/personal-projects/) · [Privacy](PRIVACY.md)
+**[Download Hush for Android](https://github.com/Gailanimesh/HUSH/releases/latest/download/Hush.apk)** · [Website](https://gailanimesh.github.io/HUSH/) · [Privacy](PRIVACY.md)
 
 No ads, no account, no tracking. Android 8.0 or later.
 
@@ -15,7 +15,7 @@ No ads, no account, no tracking. Android 8.0 or later.
 
 ## Install
 
-1. On your Android phone, download **Hush.apk** from the [latest release](https://github.com/Gailanimesh/personal-projects/releases/latest).
+1. On your Android phone, download **Hush.apk** from the [latest release](https://github.com/Gailanimesh/HUSH/releases/latest).
 2. Open it. If Android asks, allow your browser to install unknown apps, then tap **Install**.
 3. Open Hush and allow location **"All the time"**, so it works while the app is closed.
 

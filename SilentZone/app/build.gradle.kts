@@ -33,7 +33,7 @@ android {
         versionCode = 2
         versionName = "1.1.0"
 
-        buildConfigField("String", "CONTACT_URL", "\"https://github.com/Gailanimesh/personal-projects\"")
+        buildConfigField("String", "CONTACT_URL", "\"https://github.com/Gailanimesh/HUSH\"")
         buildConfigField(
             "String",
             "OLA_MAPS_API_KEY",
