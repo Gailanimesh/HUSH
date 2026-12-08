@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -885,7 +884,5 @@ fun distanceAndBearing(from: Location?, lat: Double, lng: Double): Pair<Float, F
     // Bearing from the zone centre to the user, so the dot sits where the user is.
     return out[0] to ((out[1] + 180f) % 360f)
 }
-
-val ContentPadding = PaddingValues(horizontal = 20.dp)
 
 fun Modifier.describe(text: String) = semantics { contentDescription = text }

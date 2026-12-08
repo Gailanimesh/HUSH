@@ -173,8 +173,6 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         listOfNotNull(live, fallback).maxByOrNull { it.elapsedRealtimeNanos }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val isMonitoring: StateFlow<Boolean> = RealtimeLocationService.isServiceRunning
-
     // --- Sound state -------------------------------------------------------------------------
 
     private val audioManager = application.getSystemService(AudioManager::class.java)
@@ -209,6 +207,22 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
      */
     private val _blockedSteps = MutableStateFlow(prefs.getStringSet(KEY_BLOCKED_STEPS, emptySet()).orEmpty())
     val blockedSteps: StateFlow<Set<String>> = _blockedSteps.asStateFlow()
+
+    /** A tone the system picker returned, waiting for the alarm editor to take it. */
+    data class PickedTone(val uri: String?, val title: String?)
+
+    // Kept here, not in the Activity, so a pick survives rotation or a theme change while the
+    // system picker is open.
+    private val _pickedTone = MutableStateFlow<PickedTone?>(null)
+    val pickedTone: StateFlow<PickedTone?> = _pickedTone.asStateFlow()
+
+    fun onTonePicked(uri: String?, title: String?) {
+        _pickedTone.value = PickedTone(uri, title)
+    }
+
+    fun consumePickedTone() {
+        _pickedTone.value = null
+    }
 
     fun markStepBlocked(step: com.silentzone.ui.permission.SetupStep) {
         val next = _blockedSteps.value + step.name

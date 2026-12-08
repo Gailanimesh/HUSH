@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.silentzone.geofence.GeofenceManager
@@ -28,17 +27,6 @@ object LocationMonitorController {
         ) == PackageManager.PERMISSION_GRANTED
 
         return fineLocation || coarseLocation
-    }
-
-    fun hasBackgroundLocationPermission(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_BACKGROUND_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
     }
 
     /** Returns true when the tracker is running or Android accepted the request to start it. */
@@ -84,10 +72,9 @@ object LocationMonitorController {
     fun syncMonitoringState(
         context: Context,
         activeZonesCount: Int,
-        armedAlarmsCount: Int,
-        enabledRulesCount: Int = 0
+        armedAlarmsCount: Int
     ): Boolean {
-        Log.d(TAG, "syncMonitoringState: zones=$activeZonesCount, alarms=$armedAlarmsCount, rules=$enabledRulesCount")
+        Log.d(TAG, "syncMonitoringState: zones=$activeZonesCount, alarms=$armedAlarmsCount")
         val needsActiveTracking = ProximityPolicy.needsTracking(activeZonesCount, armedAlarmsCount)
         BackgroundHealth.setTrackingWanted(context, needsActiveTracking)
         return if (needsActiveTracking) {
@@ -97,17 +84,5 @@ object LocationMonitorController {
             GeofenceManager(context.applicationContext).removeLeash()
             false
         }
-    }
-
-    /**
-     * Alias for syncMonitoringState with backwards compatibility.
-     */
-    fun checkAndSync(
-        context: Context,
-        activeZonesCount: Int,
-        armedAlarmsCount: Int,
-        enabledRulesCount: Int = 0
-    ) {
-        syncMonitoringState(context, activeZonesCount, armedAlarmsCount, enabledRulesCount)
     }
 }

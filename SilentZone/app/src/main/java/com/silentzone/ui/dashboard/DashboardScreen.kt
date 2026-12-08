@@ -132,7 +132,7 @@ fun DashboardScreen(
     onRequestLocationPermissions: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onPickRingtone: (existingUri: String?, onPicked: (String?, String?) -> Unit) -> Unit
+    onPickRingtone: (existingUri: String?) -> Unit
 ) {
     val context = LocalContext.current
     val zones by viewModel.zones.collectAsStateWithLifecycle()
@@ -157,6 +157,16 @@ fun DashboardScreen(
     var editor by rememberSaveable(stateSaver = EditorSaver) { mutableStateOf<Editor?>(null) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
     var preview by rememberSaveable(stateSaver = ZoneDraftSaver) { mutableStateOf<ZoneDraft?>(null) }
+    // The picker's answer arrives through the ViewModel, so it lands even if the Activity was
+    // recreated while the picker was open; the editor's draft is restored by rememberSaveable.
+    val pickedTone by viewModel.pickedTone.collectAsStateWithLifecycle()
+    LaunchedEffect(pickedTone) {
+        val tone = pickedTone ?: return@LaunchedEffect
+        (editor as? Editor.Alarm)?.let {
+            editor = Editor.Alarm(it.draft.copy(ringtoneUri = tone.uri, ringtoneTitle = tone.title))
+        }
+        viewModel.consumePickedTone()
+    }
     val snackbar = remember { SnackbarHostState() }
     var snackbarHeight by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -420,11 +430,7 @@ fun DashboardScreen(
             userLocation = location,
             onPickOnMap = { mapOpen = true },
             onUseMyLocation = viewModel::currentLocation,
-            onPickTone = {
-                onPickRingtone(current.draft.ringtoneUri) { uri, title ->
-                    (editor as? Editor.Alarm)?.let { editor = Editor.Alarm(it.draft.copy(ringtoneUri = uri, ringtoneTitle = title)) }
-                }
-            },
+            onPickTone = { onPickRingtone(current.draft.ringtoneUri) },
             onSave = {
                 viewModel.saveAlarm(current.draft)
                 editor = null

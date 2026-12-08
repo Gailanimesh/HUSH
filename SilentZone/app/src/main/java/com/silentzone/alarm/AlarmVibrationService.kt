@@ -35,7 +35,6 @@ class AlarmVibrationService : Service() {
 
     companion object {
         const val ACTION_START_ALARM = "com.silentzone.ACTION_START_ALARM"
-        const val ACTION_STOP_ALARM = "com.silentzone.ACTION_STOP_ALARM"
         const val EXTRA_ALARM_NAME = "extra_alarm_name"
         const val EXTRA_ALARM_ID = "extra_alarm_id"
         const val EXTRA_VIBRATION_ONLY = "extra_vibration_only"
@@ -47,9 +46,6 @@ class AlarmVibrationService : Service() {
         private val _ringing = MutableStateFlow<Long?>(null)
         /** Id of the alarm currently ringing, or null. */
         val ringing: StateFlow<Long?> = _ringing.asStateFlow()
-
-        fun stopIntent(context: Context) =
-            Intent(context, AlarmVibrationService::class.java).setAction(ACTION_STOP_ALARM)
     }
 
     private val alarmAttributes = AudioAttributes.Builder()

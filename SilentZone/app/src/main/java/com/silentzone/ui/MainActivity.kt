@@ -36,15 +36,13 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: DashboardViewModel by viewModels()
 
-    private var onRingtonePicked: ((String?, String?) -> Unit)? = null
-
     private val ringtonePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
         val uri = result.data?.let {
             IntentCompat.getParcelableExtra(it, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
         }
         val title = uri?.let { runCatching { RingtoneManager.getRingtone(this, it)?.getTitle(this) }.getOrNull() }
-        onRingtonePicked?.invoke(uri?.toString(), title)
+        viewModel.onTonePicked(uri?.toString(), title)
     }
 
     // After a refusal Android may stop showing its prompt ("don't ask again"). Rather than
@@ -149,8 +147,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pickRingtone(existingUri: String?, onPicked: (String?, String?) -> Unit) {
-        onRingtonePicked = onPicked
+    private fun pickRingtone(existingUri: String?) {
         val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
             putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
             putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Alarm sound")
