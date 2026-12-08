@@ -8,9 +8,6 @@ interface ZoneTrackingStateDao {
     @Query("SELECT * FROM zone_tracking_states WHERE zoneId = :zoneId")
     suspend fun get(zoneId: Long): ZoneTrackingState?
 
-    @Query("SELECT * FROM zone_tracking_states")
-    suspend fun getAll(): List<ZoneTrackingState>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: ZoneTrackingState)
 

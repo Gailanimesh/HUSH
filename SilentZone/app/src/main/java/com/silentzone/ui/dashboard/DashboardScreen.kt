@@ -1,48 +1,51 @@
 package com.silentzone.ui.dashboard
 
 import android.location.Location
-import android.media.AudioManager
+import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -52,52 +55,76 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.silentzone.data.model.SilenceZone
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.data.places.GeoPoint
-import com.silentzone.data.places.Place
-import com.silentzone.location.ProximityPolicy
 import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.components.EmptyMessage
 import com.silentzone.ui.components.GroupedList
-import com.silentzone.ui.components.RouteGlyph
+import com.silentzone.ui.components.HushPrimaryButton
 import com.silentzone.ui.components.RowDivider
-import com.silentzone.ui.components.SoundGlyph
-import com.silentzone.ui.components.glyphModeFor
 import com.silentzone.ui.map.LocationPicker
-import android.os.Build
 import com.silentzone.ui.permission.PermissionHandler
 import com.silentzone.ui.permission.PermissionStatus
 import com.silentzone.ui.permission.PhoneMakerSettings
 import com.silentzone.ui.permission.Readiness
 import com.silentzone.ui.permission.SetupStep
-import com.silentzone.ui.theme.AppThemeMode
-import com.silentzone.ui.theme.FigureStyle
+import com.silentzone.ui.theme.ContentColumnPadding
 import com.silentzone.ui.theme.Hush
+import com.silentzone.ui.theme.LocalReduceMotion
+import com.silentzone.ui.theme.MotionDuration
+import com.silentzone.ui.theme.MotionEasing
+import com.silentzone.ui.theme.contentWidth
+import com.silentzone.ui.theme.hushFadeThrough
+import com.silentzone.ui.theme.hushTween
+import com.silentzone.ui.theme.plus
+import com.silentzone.ui.theme.settlingSize
 import kotlinx.coroutines.launch
 
-private enum class HomeTab(val label: String) { PLACES("Places"), TRIPS("Trips"), NEARBY("Nearby") }
+internal enum class HomeTab(val label: String) { PLACES("Places"), TRIPS("Trips"), NEARBY("Nearby") }
 
-private sealed interface Editor {
-    data class Zone(val draft: ZoneDraft) : Editor
-    data class Alarm(val draft: AlarmDraft) : Editor
-}
+private const val HERO_KEY = "hero"
+private const val SETUP_KEY = "setup"
+private const val TABS_KEY = "tabs"
+
+/** Room above the tabs in the list. The pinned copy leaves it out and sits right under the status bar. */
+internal val TabsTopGap = 24.dp
+internal val TabsBottomGap = 12.dp
+
+/** Below this window height (landscape phones, split screen) the hero folds into a compact header. */
+private val CompactHeroBelow = 480.dp
+
+/** Room under the last row, so the floating button never covers it. */
+private val FabClearance = 96.dp
 
 @Composable
 fun DashboardScreen(
@@ -105,11 +132,12 @@ fun DashboardScreen(
     onRequestLocationPermissions: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onPickRingtone: (existingUri: String?, onPicked: (String?, String?) -> Unit) -> Unit
+    onPickRingtone: (existingUri: String?) -> Unit
 ) {
     val context = LocalContext.current
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val alarms by viewModel.alarms.collectAsStateWithLifecycle()
+    val loaded by viewModel.listsLoaded.collectAsStateWithLifecycle()
     val sound by viewModel.soundState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val dismissedSteps by viewModel.dismissedSteps.collectAsStateWithLifecycle()
@@ -121,13 +149,73 @@ fun DashboardScreen(
     val searchRadius by viewModel.searchRadius.collectAsStateWithLifecycle()
     val places by viewModel.discoveredPlaces.collectAsStateWithLifecycle()
     val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+    val pendingUndo by viewModel.pendingUndo.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableStateOf(HomeTab.PLACES) }
-    var editor by remember { mutableStateOf<Editor?>(null) }
-    var mapOpen by remember { mutableStateOf(false) }
-    var previewPlace by remember { mutableStateOf<Place?>(null) }
+    // The open editor with its unsaved draft, the map over it and a previewed place all survive
+    // rotation, folding and resizing.
+    var editor by rememberSaveable(stateSaver = EditorSaver) { mutableStateOf<Editor?>(null) }
+    var mapOpen by rememberSaveable { mutableStateOf(false) }
+    var preview by rememberSaveable(stateSaver = ZoneDraftSaver) { mutableStateOf<ZoneDraft?>(null) }
+    // The picker's answer arrives through the ViewModel, so it lands even if the Activity was
+    // recreated while the picker was open; the editor's draft is restored by rememberSaveable.
+    val pickedTone by viewModel.pickedTone.collectAsStateWithLifecycle()
+    LaunchedEffect(pickedTone) {
+        val tone = pickedTone ?: return@LaunchedEffect
+        (editor as? Editor.Alarm)?.let {
+            editor = Editor.Alarm(it.draft.copy(ringtoneUri = tone.uri, ringtoneTitle = tone.title))
+        }
+        viewModel.consumePickedTone()
+    }
     val snackbar = remember { SnackbarHostState() }
+    var snackbarHeight by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val reduceMotion = LocalReduceMotion.current
+    val motion = rememberHomeMotion(tab, loaded)
+    val crossfade = rememberThemeCrossfade()
+
+    // safeDrawing without the keyboard: Home has no text field, and a sheet's keyboard mustn't move it.
+    val safeBars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    // Optional steps the user skipped come back while something they set up needs them.
+    val neededNow = buildSet {
+        if (alarms.any { it.isArmed && !it.hasTriggeredThisTrip }) add(SetupStep.FULL_SCREEN_ALERTS)
+        if (zones.any { it.isActive && ZoneSoundMode.normalize(it.targetMode) != ZoneSoundMode.VIBRATE }) add(SetupStep.DND_ACCESS)
+    }
+    val visibleSteps = permissions.visibleSteps(dismissedSteps, neededNow)
+    val step = visibleSteps.firstOrNull()
+    val cantWatch = permissions.readiness == Readiness.PAUSED
+    val tabsIndex = if (step != null) 2 else 1
+    val currentTabsIndex by rememberUpdatedState(tabsIndex)
+    val tabsPinned by remember(listState, density) {
+        derivedStateOf {
+            val pinAt = safeBars.getTop(density) - with(density) { TabsTopGap.roundToPx() }
+            val tabs = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == TABS_KEY }
+            shouldPinTabs(tabs?.offset, listState.firstVisibleItemIndex, currentTabsIndex, pinAt)
+        }
+    }
+    val heroUnderBar by remember(listState, density) {
+        derivedStateOf {
+            val hero = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.takeIf { it.key == HERO_KEY }
+            hero != null && hero.offset + hero.size > safeBars.getTop(density)
+        }
+    }
+    val quiet = sound.quietZones.isNotEmpty()
+    val heroBackground = animateStateColor(
+        if (quiet) Hush.colors.quietContainer else MaterialTheme.colorScheme.surfaceContainerLow
+    )
+
+    var fabExpanded by remember { mutableStateOf(true) }
+    val fabTuck = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Scrolling down tucks the label away; scrolling back up brings it back.
+                if (available.y < -1f) fabExpanded = false else if (available.y > 1f) fabExpanded = true
+                return Offset.Zero
+            }
+        }
+    }
 
     fun newZone() {
         val here = viewModel.freshLocationOrNull()
@@ -135,119 +223,173 @@ fun DashboardScreen(
     }
     fun newTrip() { editor = Editor.Alarm(AlarmDraft()) }
 
-    // Optional steps the user skipped come back while something they set up needs them.
-    val neededNow = buildSet {
-        if (alarms.any { it.isArmed && !it.hasTriggeredThisTrip }) add(SetupStep.FULL_SCREEN_ALERTS)
-        if (zones.any { it.isActive && ZoneSoundMode.normalize(it.targetMode) != ZoneSoundMode.VIBRATE }) add(SetupStep.DND_ACCESS)
-    }
-    val visibleSteps = permissions.visibleSteps(dismissedSteps, neededNow)
-
-    fun runStep(step: SetupStep) = if (step.name in blockedSteps) {
-        // Android won't show its prompt again; only Settings can grant it now.
-        PermissionHandler.openAppSettings(context)
-    } else when (step) {
-        SetupStep.LOCATION_SERVICES -> PermissionHandler.openLocationSettings(context)
-        SetupStep.PRECISE_LOCATION -> onRequestLocationPermissions()
-        SetupStep.BACKGROUND_LOCATION -> onRequestBackgroundLocation()
-        SetupStep.NOTIFICATIONS -> onRequestNotificationPermission()
-        SetupStep.FULL_SCREEN_ALERTS -> PermissionHandler.openFullScreenIntentSettings(context)
-        SetupStep.DND_ACCESS -> PermissionHandler.openNotificationPolicySettings(context)
-        SetupStep.BACKGROUND_RESTRICTED -> PermissionHandler.openAppSettings(context)
-        SetupStep.BATTERY -> PermissionHandler.requestBatteryExemption(context)
-        SetupStep.PHONE_MAKER -> viewModel.openPhoneMakerSettings(context)
-    }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.navigationBars,
-        snackbarHost = { SnackbarHost(snackbar) },
-        floatingActionButton = {
-            when (tab) {
-                HomeTab.PLACES -> if (zones.isNotEmpty()) AddButton("New place", Hush.colors.quiet, Hush.colors.onQuiet, ::newZone)
-                HomeTab.TRIPS -> if (alarms.isNotEmpty()) AddButton("New trip", Hush.colors.arrival, Hush.colors.onArrival, ::newTrip)
-                HomeTab.NEARBY -> Unit
+    fun selectTab(next: HomeTab) {
+        if (next == tab) return
+        val wasPinned = tabsPinned
+        tab = next
+        // Deep in a list, the new tab opens at its start, right under the pinned tabs.
+        if (wasPinned) {
+            scope.launch {
+                listState.scrollToItem(tabsIndex)
+                listState.scrollBy(with(density) { TabsTopGap.toPx() } - safeBars.getTop(density))
             }
         }
-    ) { padding ->
-        val listState = rememberLazyListState()
-        val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120 } }
-        val scrimAlpha by animateFloatAsState(if (scrolled) 0.94f else 0f, label = "statusScrim")
-        Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 96.dp)
-        ) {
-            item(key = "hero") {
-                HeroPanel(
-                    sound = sound,
-                    activeZones = zones.count { it.isActive },
-                    readiness = permissions.readiness,
-                    trip = alarms.firstOrNull { it.isArmed && !it.hasTriggeredThisTrip },
-                    ringingTrip = alarms.firstOrNull { it.id == ringingId },
-                    location = location,
-                    themeMode = themeMode,
-                    onCycleTheme = viewModel::cycleThemeMode,
-                    onRestoreSound = { sound.quietZones.forEach(viewModel::restoreSoundNow) },
-                    onStopAlarm = { context.stopService(android.content.Intent(context, com.silentzone.alarm.AlarmVibrationService::class.java)) },
-                    onOpenTrips = { tab = HomeTab.TRIPS }
-                )
-            }
-            val step = visibleSteps.firstOrNull()
-            if (step != null) {
-                item(key = "setup") {
-                    SetupCard(
-                        step = step,
-                        phoneMakerStopped = permissions.phoneMakerStoppedHush,
-                        blocked = step.name in blockedSteps,
-                        remaining = visibleSteps.size,
-                        onAction = { runStep(step) },
-                        onSkip = if (PermissionStatus.canSkip(step, neededNow)) ({ viewModel.dismissStep(step) }) else null
+    }
+
+    fun runStep(step: SetupStep) {
+        if (step.name in blockedSteps) {
+            // Android won't show its prompt again; only Settings can grant it now.
+            PermissionHandler.openAppSettings(context)
+            return
+        }
+        when (step) {
+            SetupStep.LOCATION_SERVICES -> PermissionHandler.openLocationSettings(context)
+            SetupStep.PRECISE_LOCATION -> onRequestLocationPermissions()
+            SetupStep.BACKGROUND_LOCATION -> onRequestBackgroundLocation()
+            SetupStep.NOTIFICATIONS -> onRequestNotificationPermission()
+            SetupStep.FULL_SCREEN_ALERTS -> PermissionHandler.openFullScreenIntentSettings(context)
+            SetupStep.DND_ACCESS -> PermissionHandler.openNotificationPolicySettings(context)
+            SetupStep.BACKGROUND_RESTRICTED -> PermissionHandler.openAppSettings(context)
+            SetupStep.BATTERY -> PermissionHandler.requestBatteryExemption(context)
+            SetupStep.PHONE_MAKER -> viewModel.openPhoneMakerSettings(context)
+        }
+    }
+
+    // The delete it can undo is held by the view model, so after a rotation the snackbar comes back.
+    LaunchedEffect(pendingUndo) {
+        val item = pendingUndo ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar("${item.name} deleted", "Undo", duration = SnackbarDuration.Long)
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete(item) else viewModel.settleDelete(item)
+    }
+
+    Box(Modifier.fillMaxSize().themeCrossfade(crossfade)) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val columnPadding = ContentColumnPadding(maxWidth, safeBars.only(WindowInsetsSides.Horizontal).asPaddingValues())
+            val compactHero = maxHeight < CompactHeroBelow
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = safeBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                snackbarHost = {
+                    SnackbarHost(snackbar, Modifier.contentWidth().onSizeChanged { snackbarHeight = it.height })
+                },
+                floatingActionButton = {
+                    AddButton(
+                        kind = when (tab) {
+                            HomeTab.PLACES -> AddKind.PLACE.takeIf { zones.isNotEmpty() }
+                            HomeTab.TRIPS -> AddKind.TRIP.takeIf { alarms.isNotEmpty() }
+                            HomeTab.NEARBY -> null
+                        },
+                        expanded = fabExpanded || reduceMotion,
+                        onAdd = { if (it == AddKind.TRIP) newTrip() else newZone() },
+                        // Material's Scaffold leaves out the end inset; this also lines the button up
+                        // with the content column on wide windows.
+                        modifier = Modifier.padding(end = columnPadding.calculateEndPadding(LocalLayoutDirection.current))
+                    )
+                }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().nestedScroll(fabTuck)) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = columnPadding + PaddingValues(
+                            bottom = padding.calculateBottomPadding() + FabClearance + with(density) { snackbarHeight.toDp() }
+                        )
+                    ) {
+                        item(key = HERO_KEY) {
+                            HeroPanel(
+                                sound = sound,
+                                activeZones = zones.count { it.isActive },
+                                readiness = permissions.readiness,
+                                trip = alarms.firstOrNull { it.isArmed && !it.hasTriggeredThisTrip },
+                                ringingTrip = alarms.firstOrNull { it.id == ringingId },
+                                location = location,
+                                themeMode = themeMode,
+                                background = heroBackground,
+                                compact = compactHero,
+                                columnPadding = columnPadding,
+                                topInsets = safeBars,
+                                motion = motion,
+                                onCycleTheme = { crossfade.change(reduceMotion, viewModel::cycleThemeMode) },
+                                onRestoreSound = { sound.quietZones.forEach(viewModel::restoreSoundNow) },
+                                onStopAlarm = { context.stopService(android.content.Intent(context, com.silentzone.alarm.AlarmVibrationService::class.java)) },
+                                onOpenTrips = { selectTab(HomeTab.TRIPS) }
+                            )
+                        }
+                        if (step != null) {
+                            item(key = SETUP_KEY) {
+                                SetupCard(
+                                    view = SetupView(
+                                        step = step,
+                                        remaining = visibleSteps.size,
+                                        phoneMakerStopped = permissions.phoneMakerStoppedHush,
+                                        blocked = step.name in blockedSteps,
+                                        canSkip = PermissionStatus.canSkip(step, neededNow)
+                                    ),
+                                    onAction = { runStep(it) },
+                                    onSkip = viewModel::dismissStep,
+                                    modifier = Modifier.homeItem(this, motion)
+                                )
+                            }
+                        }
+                        item(key = TABS_KEY) {
+                            // While pinned, the copy in the bar is the one to read and tap; this one sits behind it.
+                            val covered = if (tabsPinned) Modifier.clearAndSetSemantics { } else Modifier
+                            Column(Modifier.homeItem(this, motion).then(covered)) {
+                                Spacer(Modifier.height(TabsTopGap))
+                                SectionTabs(selected = tab, places = zones.size, trips = alarms.size, onSelect = ::selectTab)
+                                Spacer(Modifier.height(TabsBottomGap))
+                            }
+                        }
+                        when (tab) {
+                            HomeTab.PLACES -> placesSection(
+                                zones = zones,
+                                location = location,
+                                motion = motion,
+                                onOpen = { editor = Editor.Zone(ZoneDraft.from(it)) },
+                                onToggle = viewModel::setZoneActive,
+                                onRestore = viewModel::restoreSoundNow,
+                                onAdd = ::newZone,
+                                onBrowse = { selectTab(HomeTab.NEARBY) },
+                                cantWatch = cantWatch
+                            )
+                            HomeTab.TRIPS -> tripsSection(
+                                alarms = alarms,
+                                location = location,
+                                motion = motion,
+                                onOpen = { editor = Editor.Alarm(AlarmDraft.from(it)) },
+                                onToggle = viewModel::setAlarmArmed,
+                                onAdd = ::newTrip,
+                                cantWatch = cantWatch
+                            )
+                            HomeTab.NEARBY -> nearbySection(
+                                selectedCategories = categories,
+                                searchRadius = searchRadius,
+                                places = places,
+                                scanState = scanState,
+                                onToggleCategory = viewModel::toggleCategory,
+                                onRadius = viewModel::setSearchRadius,
+                                onSearch = viewModel::scanNearby,
+                                onOpenPlace = { place -> scope.launch { editor = Editor.Zone(viewModel.draftFor(place)) } },
+                                // The map starts from the same category defaults as tapping the row.
+                                onViewOnMap = { place -> scope.launch { preview = viewModel.draftFor(place) } },
+                                itemMotion = { Modifier.homeItem(this, motion, HomeTab.NEARBY) }
+                            )
+                        }
+                    }
+                    TopChrome(
+                        listState = listState,
+                        topInsets = safeBars,
+                        columnPadding = columnPadding,
+                        pinned = tabsPinned,
+                        heroBackground = heroBackground,
+                        overHero = heroUnderBar,
+                        tab = tab,
+                        places = zones.size,
+                        trips = alarms.size,
+                        onSelect = ::selectTab
                     )
                 }
             }
-            item(key = "tabs") {
-                SectionTabs(selected = tab, places = zones.size, trips = alarms.size, onSelect = { tab = it })
-            }
-            when (tab) {
-                HomeTab.PLACES -> placesSection(
-                    zones = zones,
-                    location = location,
-                    onOpen = { editor = Editor.Zone(ZoneDraft.from(it)) },
-                    onToggle = viewModel::setZoneActive,
-                    onRestore = viewModel::restoreSoundNow,
-                    onAdd = ::newZone,
-                    onBrowse = { tab = HomeTab.NEARBY },
-                    cantWatch = permissions.readiness == Readiness.PAUSED
-                )
-                HomeTab.TRIPS -> tripsSection(
-                    alarms = alarms,
-                    location = location,
-                    onOpen = { editor = Editor.Alarm(AlarmDraft.from(it)) },
-                    onToggle = viewModel::setAlarmArmed,
-                    onAdd = ::newTrip,
-                    cantWatch = permissions.readiness == Readiness.PAUSED
-                )
-                HomeTab.NEARBY -> nearbySection(
-                    selectedCategories = categories,
-                    searchRadius = searchRadius,
-                    places = places,
-                    scanState = scanState,
-                    onToggleCategory = viewModel::toggleCategory,
-                    onRadius = viewModel::setSearchRadius,
-                    onSearch = viewModel::scanNearby,
-                    onOpenPlace = { place -> scope.launch { editor = Editor.Zone(viewModel.draftFor(place)) } },
-                    onViewOnMap = { previewPlace = it }
-                )
-            }
-        }
-        // Keeps scrolled content legible under the transparent status bar.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(MaterialTheme.colorScheme.background.copy(alpha = scrimAlpha))
-        )
         }
     }
 
@@ -258,23 +400,24 @@ fun DashboardScreen(
         ZoneEditorSheet(
             draft = current.draft,
             onDraftChange = { editor = Editor.Zone(it) },
-            hasDndAccess = permissions.hasNotificationPolicyAccess || !permissions.dndAccessAvailable,
-            onAllowDnd = { PermissionHandler.openNotificationPolicySettings(context) },
+            hasDndAccess = permissions.hasNotificationPolicyAccess,
+            // Low-RAM phones have no Do Not Disturb access screen; the sheet says so instead of offering one.
+            onAllowDnd = if (permissions.dndAccessAvailable) {
+                { PermissionHandler.openNotificationPolicySettings(context) }
+            } else {
+                null
+            },
             onPickOnMap = { mapOpen = true },
             onUseMyLocation = viewModel::currentLocation,
             onSave = {
                 viewModel.saveZone(current.draft)
                 editor = null
-                if (current.draft.id == 0L) tab = HomeTab.PLACES
+                if (current.draft.id == 0L) selectTab(HomeTab.PLACES)
             },
             onDelete = zones.firstOrNull { it.id == current.draft.id }?.let { zone ->
                 {
                     editor = null
                     viewModel.deleteZone(zone)
-                    scope.launch {
-                        val result = snackbar.showSnackbar("${zone.name} deleted", "Undo", duration = SnackbarDuration.Long)
-                        if (result == SnackbarResult.ActionPerformed) viewModel.undoDeleteZone(zone)
-                    }
                 }
             },
             onDismiss = { editor = null }
@@ -287,24 +430,16 @@ fun DashboardScreen(
             userLocation = location,
             onPickOnMap = { mapOpen = true },
             onUseMyLocation = viewModel::currentLocation,
-            onPickTone = {
-                onPickRingtone(current.draft.ringtoneUri) { uri, title ->
-                    (editor as? Editor.Alarm)?.let { editor = Editor.Alarm(it.draft.copy(ringtoneUri = uri, ringtoneTitle = title)) }
-                }
-            },
+            onPickTone = { onPickRingtone(current.draft.ringtoneUri) },
             onSave = {
                 viewModel.saveAlarm(current.draft)
                 editor = null
-                tab = HomeTab.TRIPS
+                selectTab(HomeTab.TRIPS)
             },
             onDelete = alarms.firstOrNull { it.id == current.draft.id }?.let { alarm ->
                 {
                     editor = null
                     viewModel.deleteAlarm(alarm)
-                    scope.launch {
-                        val result = snackbar.showSnackbar("${alarm.name} deleted", "Undo", duration = SnackbarDuration.Long)
-                        if (result == SnackbarResult.ActionPerformed) viewModel.undoDeleteAlarm(alarm)
-                    }
                 }
             },
             onDismiss = { editor = null }
@@ -347,189 +482,34 @@ fun DashboardScreen(
         )
     }
 
-    previewPlace?.let { place ->
-        LocationPicker(
-            initial = GeoPoint(place.latitude, place.longitude),
-            initialName = place.name,
-            initialRadius = 150f,
-            radiusRange = 100f..1000f,
-            accent = Hush.colors.quiet,
-            onCurrentLocation = viewModel::currentLocation,
-            onDismiss = { previewPlace = null },
-            onConfirm = { pickedName, pLat, pLng, pRadius ->
-                previewPlace = null
-                scope.launch {
-                    val base = viewModel.draftFor(place)
+    preview?.let { draft ->
+        val lat = draft.latitude
+        val lng = draft.longitude
+        if (lat != null && lng != null) {
+            LocationPicker(
+                initial = GeoPoint(lat, lng),
+                initialName = draft.name,
+                initialRadius = draft.radius,
+                radiusRange = 100f..1000f,
+                accent = Hush.colors.quiet,
+                onCurrentLocation = viewModel::currentLocation,
+                onDismiss = { preview = null },
+                onConfirm = { pickedName, pLat, pLng, pRadius ->
+                    preview = null
                     editor = Editor.Zone(
-                        base.copy(
-                            name = pickedName.ifBlank { place.name },
+                        draft.copy(
+                            name = pickedName.ifBlank { draft.name },
                             latitude = pLat, longitude = pLng,
                             radius = pRadius.coerceIn(100f, 1000f)
                         )
                     )
                 }
-            }
-        )
+            )
+        }
     }
 }
 
 private data class MapSeed(val lat: Double?, val lng: Double?, val radius: Float, val name: String)
-
-// --- Hero ---------------------------------------------------------------------------------
-
-@Composable
-private fun HeroPanel(
-    sound: SoundState,
-    activeZones: Int,
-    readiness: Readiness,
-    trip: TravelAlarm?,
-    ringingTrip: TravelAlarm?,
-    location: Location?,
-    themeMode: AppThemeMode,
-    onCycleTheme: () -> Unit,
-    onRestoreSound: () -> Unit,
-    onStopAlarm: () -> Unit,
-    onOpenTrips: () -> Unit
-) {
-    val colors = Hush.colors
-    val quiet = sound.quietZones.isNotEmpty()
-    val background by animateColorAsState(
-        if (quiet) colors.quietContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        label = "heroBackground"
-    )
-    val glyphColor = if (quiet) colors.quiet else MaterialTheme.colorScheme.onSurface
-
-    val headline = when {
-        quiet -> {
-            val first = sound.quietZones.first().name
-            val more = sound.quietZones.size - 1
-            if (more > 0) "Quiet at $first and $more more" else "Quiet at $first"
-        }
-        sound.dndOn -> "Do Not Disturb is on"
-        sound.ringerMode == AudioManager.RINGER_MODE_SILENT -> "Your phone is silent"
-        sound.ringerMode == AudioManager.RINGER_MODE_VIBRATE -> "On vibrate"
-        else -> "Ringer on"
-    }
-    val watching = activeZones > 0 || trip != null
-    val detail = when {
-        quiet -> "${ZoneSoundMode.getLabel(sound.quietZones.first().targetMode)} until you leave. Your earlier settings come back after."
-        // Never promise what Hush can't do: say plainly when setup below blocks it.
-        watching && readiness == Readiness.PAUSED ->
-            "Paused. Hush can't watch your places or trips until you finish the step below."
-        watching && readiness == Readiness.AT_RISK ->
-            "Your phone may stop Hush in the background. Finish the step below so places and trips keep working."
-        activeZones == 1 -> "Hush will quiet it at your saved place."
-        activeZones > 1 -> "Hush will quiet it at $activeZones saved places."
-        else -> "Save a place and Hush will quiet your phone whenever you're there."
-    }
-
-    Surface(
-        color = background,
-        shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            Modifier
-                .statusBarsPadding()
-                .padding(start = 24.dp, end = 12.dp, top = 4.dp, bottom = 28.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Hush",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f).semantics { heading() }
-                )
-                IconButton(onClick = onCycleTheme) {
-                    Icon(
-                        when (themeMode) {
-                            AppThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
-                            AppThemeMode.DARK -> Icons.Filled.DarkMode
-                            AppThemeMode.LIGHT -> Icons.Filled.LightMode
-                        },
-                        contentDescription = "Appearance: ${themeMode.name.lowercase()}. Tap to change.",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-            SoundGlyph(
-                mode = glyphModeFor(sound.ringerMode, quiet || sound.dndOn),
-                color = glyphColor,
-                modifier = Modifier.size(width = 96.dp, height = 60.dp)
-            )
-            Spacer(Modifier.height(18.dp))
-            Column(Modifier.padding(end = 12.dp)) {
-                Text(
-                    headline,
-                    style = MaterialTheme.typography.displayMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (quiet) {
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = onRestoreSound, shape = CircleShape) {
-                        Text("Restore sound now", color = colors.quiet)
-                    }
-                }
-                val shownTrip = ringingTrip ?: trip
-                if (shownTrip != null) {
-                    Spacer(Modifier.height(20.dp))
-                    TripStrip(
-                        trip = shownTrip,
-                        ringing = ringingTrip != null,
-                        location = location,
-                        onStop = onStopAlarm,
-                        onOpen = onOpenTrips
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TripStrip(trip: TravelAlarm, ringing: Boolean, location: Location?, onStop: () -> Unit, onOpen: () -> Unit) {
-    val colors = Hush.colors
-    val distance = location?.let {
-        val d = FloatArray(1)
-        Location.distanceBetween(it.latitude, it.longitude, trip.latitude, trip.longitude, d)
-        d[0]
-    }
-    Surface(
-        color = colors.arrivalContainer,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
-    ) {
-        Row(Modifier.padding(start = 6.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            RouteGlyph(armed = true, arrived = ringing)
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (ringing) "Arriving now" else "Wake-up alarm",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.arrival
-                )
-                Text(trip.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (ringing) {
-                Button(
-                    onClick = onStop,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.arrival, contentColor = colors.onArrival)
-                ) { Text("Stop") }
-            } else if (distance != null) {
-                Text(
-                    ProximityPolicy.formatDistance(distance),
-                    style = FigureStyle.copy(fontSize = MaterialTheme.typography.displaySmall.fontSize),
-                    color = colors.arrival
-                )
-            }
-        }
-    }
-}
 
 // --- Setup --------------------------------------------------------------------------------
 
@@ -579,95 +559,77 @@ private fun copyFor(step: SetupStep, phoneMakerStopped: Boolean, blocked: Boolea
     }
 }
 
-@Composable
-private fun SetupCard(
-    step: SetupStep,
-    phoneMakerStopped: Boolean,
-    blocked: Boolean,
-    remaining: Int,
-    onAction: () -> Unit,
-    onSkip: (() -> Unit)?
+private data class SetupView(
+    val step: SetupStep,
+    val remaining: Int,
+    val phoneMakerStopped: Boolean,
+    val blocked: Boolean,
+    val canSkip: Boolean
 ) {
-    val copy = copyFor(step, phoneMakerStopped, blocked)
-    val accent = if (step.required) Hush.colors.alert else Hush.colors.quiet
+    /** The card's words change wholesale with any of these; only then do they swap. */
+    val copyKey get() = Triple(step, blocked, phoneMakerStopped)
+}
+
+private val SetupRise = 6.dp
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SetupCard(view: SetupView, onAction: (SetupStep) -> Unit, onSkip: (SetupStep) -> Unit, modifier: Modifier = Modifier) {
+    val rise = with(LocalDensity.current) { SetupRise.roundToPx() }
+    val fadeInSpec = hushTween<Float>(MotionDuration.FadeThroughIn, MotionEasing.EmphasizedDecelerate, MotionDuration.FadeThroughOut)
+    val slideInSpec = hushTween<IntOffset>(MotionDuration.FadeThroughIn, MotionEasing.EmphasizedDecelerate, MotionDuration.FadeThroughOut)
+    val fadeOutSpec = hushTween<Float>(MotionDuration.FadeThroughOut, MotionEasing.EmphasizedAccelerate)
+    // A granted step gives way to the next like a light coming on: the old words fade, the new rise.
+    val swap = ((fadeIn(fadeInSpec) + slideInVertically(slideInSpec) { rise }) togetherWith fadeOut(fadeOutSpec)).settlingSize()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
+        modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
     ) {
-        Column(Modifier.padding(20.dp)) {
-            Text(
-                if (remaining == 1) "One step left" else "$remaining steps left",
-                style = MaterialTheme.typography.labelMedium,
-                color = accent
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(copy.title, style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(4.dp))
-            Text(copy.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = onAction,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
+        AnimatedContent(view, transitionSpec = { swap }, contentKey = { it.copyKey }, label = "setup") { shown ->
+            val copy = copyFor(shown.step, shown.phoneMakerStopped, shown.blocked)
+            val accent = if (shown.step.required) Hush.colors.alert else Hush.colors.quiet
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    if (shown.remaining == 1) "One step left" else "${shown.remaining} steps left",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(copy.title, style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(copy.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                // "Not now" moves under the button when both won't fit, instead of breaking mid-word.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HushPrimaryButton(
+                        text = copy.action,
+                        onClick = { onAction(shown.step) },
                         containerColor = MaterialTheme.colorScheme.onSurface,
-                        contentColor = MaterialTheme.colorScheme.surface
+                        contentColor = MaterialTheme.colorScheme.surface,
+                        textStyle = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                ) { Text(copy.action) }
-                if (onSkip != null) {
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = onSkip) { Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-            }
-        }
-    }
-}
-
-// --- Tabs and lists -----------------------------------------------------------------------
-
-@Composable
-private fun SectionTabs(selected: HomeTab, places: Int, trips: Int, onSelect: (HomeTab) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(28.dp)
-    ) {
-        HomeTab.entries.forEach { t ->
-            val isSelected = t == selected
-            val count = when (t) {
-                HomeTab.PLACES -> places
-                HomeTab.TRIPS -> trips
-                HomeTab.NEARBY -> 0
-            }
-            val accent = if (t == HomeTab.TRIPS) Hush.colors.arrival else Hush.colors.quiet
-            val underline by animateDpAsState(if (isSelected) 20.dp else 0.dp, label = "tabUnderline")
-            Column(
-                Modifier
-                    .clickable(role = Role.Tab) { onSelect(t) }
-                    .semantics { this.selected = isSelected }
-                    .padding(vertical = 6.dp)
-            ) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        t.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (count > 0) {
-                        Spacer(Modifier.width(5.dp))
-                        Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (shown.canSkip) {
+                        TextButton(onClick = { onSkip(shown.step) }, modifier = Modifier.align(Alignment.CenterVertically)) {
+                            Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Box(Modifier.height(3.dp).width(underline).background(accent, CircleShape))
             }
         }
     }
 }
+
+// --- Lists ----------------------------------------------------------------------------------
 
 private fun LazyListScope.placesSection(
     zones: List<SilenceZone>,
     location: Location?,
+    motion: HomeMotion,
     onOpen: (SilenceZone) -> Unit,
     onToggle: (SilenceZone, Boolean) -> Unit,
     onRestore: (SilenceZone) -> Unit,
@@ -679,14 +641,16 @@ private fun LazyListScope.placesSection(
         item(key = "places-empty") {
             EmptyMessage(
                 title = "No quiet places yet",
-                body = "Save the places where your phone should go quiet: a cinema, a place of worship, a library, the office."
+                body = "Save the places where your phone should go quiet: a cinema, a place of worship, a library, the office.",
+                modifier = Modifier.homeItem(this, motion, HomeTab.PLACES)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Button(
+                    HushPrimaryButton(
+                        text = "Add a place",
                         onClick = onAdd,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.quiet, contentColor = Hush.colors.onQuiet)
-                    ) { Text("Add a place") }
+                        containerColor = Hush.colors.quiet,
+                        contentColor = Hush.colors.onQuiet
+                    )
                     TextButton(onClick = onBrowse) { Text("Find places near me", color = Hush.colors.quiet) }
                 }
             }
@@ -694,8 +658,8 @@ private fun LazyListScope.placesSection(
         return
     }
     itemsIndexed(zones, key = { _, z -> "zone-${z.id}" }) { index, zone ->
-        Box(Modifier.padding(horizontal = 16.dp)) {
-            GroupedList(shape = groupShape(index, zones.size)) {
+        Box(Modifier.homeItem(this, motion, HomeTab.PLACES).padding(horizontal = 16.dp)) {
+            GroupedList(shape = animatedGroupShape(index, zones.size)) {
                 ZoneRow(
                     zone = zone,
                     userLocation = location,
@@ -704,7 +668,7 @@ private fun LazyListScope.placesSection(
                     onRestoreSound = { onRestore(zone) },
                     cantWatch = cantWatch
                 )
-                if (index < zones.lastIndex) RowDivider()
+                GroupDivider(visible = index < zones.lastIndex)
             }
         }
     }
@@ -713,6 +677,7 @@ private fun LazyListScope.placesSection(
 private fun LazyListScope.tripsSection(
     alarms: List<TravelAlarm>,
     location: Location?,
+    motion: HomeMotion,
     onOpen: (TravelAlarm) -> Unit,
     onToggle: (TravelAlarm, Boolean) -> Unit,
     onAdd: () -> Unit,
@@ -722,13 +687,15 @@ private fun LazyListScope.tripsSection(
         item(key = "trips-empty") {
             EmptyMessage(
                 title = "No trips yet",
-                body = "Set your stop before you doze off on the bus or train. Hush rings when you're close, even in silent mode."
+                body = "Set your stop before you doze off on the bus or train. Hush rings when you're close, even in silent mode.",
+                modifier = Modifier.homeItem(this, motion, HomeTab.TRIPS)
             ) {
-                Button(
+                HushPrimaryButton(
+                    text = "Plan a trip",
                     onClick = onAdd,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.arrival, contentColor = Hush.colors.onArrival)
-                ) { Text("Plan a trip") }
+                    containerColor = Hush.colors.arrival,
+                    contentColor = Hush.colors.onArrival
+                )
             }
         }
         return
@@ -738,12 +705,12 @@ private fun LazyListScope.tripsSection(
             "One trip can be on at a time. Turning one on turns the others off.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+            modifier = Modifier.homeItem(this, motion, HomeTab.TRIPS).padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
         )
     }
     itemsIndexed(alarms, key = { _, a -> "trip-${a.id}" }) { index, alarm ->
-        Box(Modifier.padding(horizontal = 16.dp)) {
-            GroupedList(shape = groupShape(index, alarms.size)) {
+        Box(Modifier.homeItem(this, motion, HomeTab.TRIPS).padding(horizontal = 16.dp)) {
+            GroupedList(shape = animatedGroupShape(index, alarms.size)) {
                 TripRow(
                     alarm = alarm,
                     userLocation = location,
@@ -751,20 +718,90 @@ private fun LazyListScope.tripsSection(
                     onToggle = { onToggle(alarm, it) },
                     cantWatch = cantWatch
                 )
-                if (index < alarms.lastIndex) RowDivider()
+                GroupDivider(visible = index < alarms.lastIndex)
             }
         }
     }
 }
 
+private val GroupRadius = 24.dp
+
+/**
+ * [groupShape] whose corners ease when a row becomes the first or the last, so the group's rounded
+ * ends follow a row that arrives or leaves instead of snapping before it has moved.
+ */
 @Composable
-private fun AddButton(label: String, container: androidx.compose.ui.graphics.Color, content: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
-    ExtendedFloatingActionButton(
-        onClick = onClick,
-        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-        text = { Text(label) },
-        shape = CircleShape,
-        containerColor = container,
-        contentColor = content
+private fun animatedGroupShape(index: Int, count: Int): Shape {
+    val spec = hushTween<Dp>(MotionDuration.Medium)
+    val top by animateDpAsState(if (index == 0) GroupRadius else 0.dp, spec, label = "groupTop")
+    val bottom by animateDpAsState(if (index == count - 1) GroupRadius else 0.dp, spec, label = "groupBottom")
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}
+
+/** The hairline under a grouped row. It fades rather than pops when the row becomes the last. */
+@Composable
+private fun GroupDivider(visible: Boolean) {
+    val alpha = animateFloatAsState(if (visible) 1f else 0f, hushTween(MotionDuration.Quick), label = "divider")
+    Box(Modifier.graphicsLayer { this.alpha = alpha.value }) { RowDivider() }
+}
+
+// --- Floating button ------------------------------------------------------------------------
+
+private enum class AddKind(val label: String) { PLACE("New place"), TRIP("New trip") }
+
+/**
+ * Home's one floating button. It scales in once there is a list to add to, morphs between lilac
+ * "New place" and brass "New trip" as the tab changes, and tucks its label away while scrolling down.
+ */
+@Composable
+private fun AddButton(kind: AddKind?, expanded: Boolean, onAdd: (AddKind) -> Unit, modifier: Modifier = Modifier) {
+    // While it scales away it keeps showing what it was.
+    val shown = rememberLastNonNull(kind) ?: AddKind.PLACE
+    val colors = Hush.colors
+    val container by animateColorAsState(
+        if (shown == AddKind.TRIP) colors.arrival else colors.quiet,
+        hushTween(MotionDuration.Medium),
+        label = "fabContainer"
     )
+    val content by animateColorAsState(
+        if (shown == AddKind.TRIP) colors.onArrival else colors.onQuiet,
+        hushTween(MotionDuration.Medium),
+        label = "fabContent"
+    )
+    val labelSwap = hushFadeThrough().settlingSize()
+    AnimatedVisibility(
+        visible = kind != null,
+        modifier = modifier,
+        enter = fadeIn(hushTween(MotionDuration.Medium, MotionEasing.EmphasizedDecelerate)) +
+            scaleIn(hushTween(MotionDuration.Medium, MotionEasing.EmphasizedDecelerate), initialScale = 0.8f),
+        exit = fadeOut(hushTween(MotionDuration.Quick, MotionEasing.EmphasizedAccelerate)) +
+            scaleOut(hushTween(MotionDuration.Quick, MotionEasing.EmphasizedAccelerate), targetScale = 0.8f),
+        label = "fab"
+    ) {
+        ExtendedFloatingActionButton(
+            onClick = { onAdd(shown) },
+            expanded = expanded,
+            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+            text = {
+                AnimatedContent(shown.label, transitionSpec = { labelSwap }, label = "fabLabel") { Text(it) }
+            },
+            shape = CircleShape,
+            containerColor = container,
+            contentColor = content,
+            // Still named when the label is tucked away.
+            modifier = Modifier.semantics { contentDescription = shown.label }
+        )
+    }
+}
+
+private class LastValue<T : Any> {
+    var value: T? = null
+}
+
+/** The latest non-null [value], so something animating away can keep showing what it showed. */
+@Composable
+private fun <T : Any> rememberLastNonNull(value: T?): T? {
+    val last = remember { LastValue<T>() }
+    if (value != null) last.value = value
+    return last.value
 }

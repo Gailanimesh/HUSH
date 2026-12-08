@@ -74,9 +74,6 @@ data class PermissionStatus(
     val canRunInBackground: Boolean
         get() = isLocationEnabled && hasFineLocation && hasBackgroundLocation
 
-    val requiredStepsRemaining: Int
-        get() = pendingSteps.count { it.required }
-
     /** How sure Hush can be that places and trips react while it is closed. */
     val readiness: Readiness
         get() = when {
@@ -96,12 +93,6 @@ data class PermissionStatus(
     companion object {
         /** A step can be put off only if it is optional and nothing the user set up needs it now. */
         fun canSkip(step: SetupStep, neededNow: Set<SetupStep>): Boolean = !step.required && step !in neededNow
-
-        val Unknown = PermissionStatus(
-            isLocationEnabled = true, hasFineLocation = true, hasBackgroundLocation = true,
-            hasNotificationPermission = true, canUseFullScreenIntent = true,
-            hasNotificationPolicyAccess = true, dndAccessAvailable = true, isBatteryOptimizationIgnored = true
-        )
     }
 }
 

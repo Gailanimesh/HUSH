@@ -12,17 +12,11 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface SilenceZoneDao {
 
-    @Query("SELECT * FROM silence_zones ORDER BY id DESC")
-    fun getAllZones(): Flow<List<SilenceZone>>
-
     @Query("SELECT * FROM silence_zones WHERE isAutoDetected = 0 ORDER BY id DESC")
     fun getManualZones(): Flow<List<SilenceZone>>
 
     @Query("SELECT * FROM silence_zones WHERE isActive = 1")
     suspend fun getActiveZones(): List<SilenceZone>
-
-    @Query("SELECT * FROM silence_zones WHERE isActive = 1 AND isAutoDetected = 0")
-    suspend fun getActiveManualZones(): List<SilenceZone>
 
     @Query("DELETE FROM silence_zones WHERE isAutoDetected = 1")
     suspend fun purgeAutoDetectedZones(): Int

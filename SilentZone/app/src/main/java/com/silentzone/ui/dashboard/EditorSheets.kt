@@ -75,7 +75,8 @@ fun ZoneEditorSheet(
     draft: ZoneDraft,
     onDraftChange: (ZoneDraft) -> Unit,
     hasDndAccess: Boolean,
-    onAllowDnd: () -> Unit,
+    /** Opens Do Not Disturb access; null when this phone has none to grant (low-RAM phones). */
+    onAllowDnd: (() -> Unit)?,
     onPickOnMap: () -> Unit,
     onUseMyLocation: suspend () -> Location?,
     onSave: () -> Unit,
@@ -153,11 +154,15 @@ fun ZoneEditorSheet(
             )
             if (ZoneSoundMode.needsPolicyAccess(draft.targetMode) && !hasDndAccess) {
                 Spacer(Modifier.height(12.dp))
-                Notice(
-                    text = "This needs Do Not Disturb access. Until you allow it, Hush will use vibrate here.",
-                    action = "Allow",
-                    onAction = onAllowDnd
-                )
+                if (onAllowDnd != null) {
+                    Notice(
+                        text = "This needs Do Not Disturb access. Until you allow it, Hush will use vibrate here.",
+                        action = "Allow",
+                        onAction = onAllowDnd
+                    )
+                } else {
+                    Notice("This phone doesn't let apps change Do Not Disturb, so Hush will use vibrate here.")
+                }
             }
             Spacer(Modifier.height(32.dp))
 

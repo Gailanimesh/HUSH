@@ -60,8 +60,8 @@ class LocationHelper(private val context: Context) {
         }
 
         // 2. Try to get a fresh high-accuracy GPS fix within timeoutMs
+        val cts = CancellationTokenSource()
         try {
-            val cts = CancellationTokenSource()
             val freshLocation = withTimeoutOrNull(timeoutMs) {
                 fusedLocationClient.getCurrentLocation(
                     Priority.PRIORITY_HIGH_ACCURACY,
@@ -69,7 +69,11 @@ class LocationHelper(private val context: Context) {
                 ).await()
             }
             if (freshLocation != null) return freshLocation
-        } catch (ignored: Exception) {}
+        } catch (ignored: Exception) {
+        } finally {
+            // Stops the GPS request if the timeout gave up on it; a no-op once it has answered.
+            cts.cancel()
+        }
 
         // 3. Return best available cached location if fresh fix timed out
         return fallbackLoc ?: getCurrentLocation()

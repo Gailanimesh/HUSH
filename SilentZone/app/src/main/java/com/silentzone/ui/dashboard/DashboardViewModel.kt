@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -92,6 +93,19 @@ data class AlarmDraft(
     }
 }
 
+/** A delete the snackbar can still undo. */
+sealed interface UndoableDelete {
+    val name: String
+
+    data class Place(val zone: SilenceZone) : UndoableDelete {
+        override val name: String get() = zone.name
+    }
+
+    data class Trip(val alarm: TravelAlarm) : UndoableDelete {
+        override val name: String get() = alarm.name
+    }
+}
+
 sealed interface ScanState {
     data object Idle : ScanState
     data class Partial(val done: Int, val total: Int) : ScanState
@@ -129,11 +143,24 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Saved places and trips ------------------------------------------------------------
 
+    // Each flag is set just before its list, so once both are true both lists are in.
+    private val zonesLoaded = MutableStateFlow(false)
+    private val alarmsLoaded = MutableStateFlow(false)
+
     val zones: StateFlow<List<SilenceZone>> = zoneRepo.manualZones
+        .onEach { zonesLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val alarms: StateFlow<List<TravelAlarm>> = alarmRepo.allAlarms
+        .onEach { alarmsLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * True once both lists have come from the database. Before that Home would tell someone with
+     * saved places that they have none, so the splash stays up instead (for at most [LOAD_WAIT_MS]).
+     */
+    val listsLoaded: StateFlow<Boolean> = combine(zonesLoaded, alarmsLoaded) { z, a -> z && a }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val ringingAlarmId: StateFlow<Long?> = AlarmVibrationService.ringing
 
@@ -145,8 +172,6 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     ) { live, fallback ->
         listOfNotNull(live, fallback).maxByOrNull { it.elapsedRealtimeNanos }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    val isMonitoring: StateFlow<Boolean> = RealtimeLocationService.isServiceRunning
 
     // --- Sound state -------------------------------------------------------------------------
 
@@ -182,6 +207,22 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
      */
     private val _blockedSteps = MutableStateFlow(prefs.getStringSet(KEY_BLOCKED_STEPS, emptySet()).orEmpty())
     val blockedSteps: StateFlow<Set<String>> = _blockedSteps.asStateFlow()
+
+    /** A tone the system picker returned, waiting for the alarm editor to take it. */
+    data class PickedTone(val uri: String?, val title: String?)
+
+    // Kept here, not in the Activity, so a pick survives rotation or a theme change while the
+    // system picker is open.
+    private val _pickedTone = MutableStateFlow<PickedTone?>(null)
+    val pickedTone: StateFlow<PickedTone?> = _pickedTone.asStateFlow()
+
+    fun onTonePicked(uri: String?, title: String?) {
+        _pickedTone.value = PickedTone(uri, title)
+    }
+
+    fun consumePickedTone() {
+        _pickedTone.value = null
+    }
 
     fun markStepBlocked(step: com.silentzone.ui.permission.SetupStep) {
         val next = _blockedSteps.value + step.name
@@ -340,9 +381,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             DeletedPlacesStore.markPlaceDeleted(getApplication(), zone.name, zone.latitude, zone.longitude)
             zoneRepo.deleteZone(zone)
         }
+        _pendingUndo.value = UndoableDelete.Place(zone)
     }
 
-    fun undoDeleteZone(zone: SilenceZone) {
+    private fun undoDeleteZone(zone: SilenceZone) {
         viewModelScope.launch {
             DeletedPlacesStore.unmarkPlaceDeleted(getApplication(), zone.name, zone.latitude, zone.longitude)
             zoneRepo.insertZone(zone.copy(id = 0L, currentlySilenced = false))
@@ -391,10 +433,31 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteAlarm(alarm: TravelAlarm) {
         viewModelScope.launch { alarmRepo.deleteAlarm(alarm) }
+        _pendingUndo.value = UndoableDelete.Trip(alarm)
     }
 
-    fun undoDeleteAlarm(alarm: TravelAlarm) {
+    private fun undoDeleteAlarm(alarm: TravelAlarm) {
         viewModelScope.launch { alarmRepo.insertAlarm(alarm.copy(id = 0L, isArmed = false)) }
+    }
+
+    // --- Undo --------------------------------------------------------------------------------
+
+    /** The latest delete, while its snackbar can still undo it. Held here so a rotation keeps it. */
+    private val _pendingUndo = MutableStateFlow<UndoableDelete?>(null)
+    val pendingUndo: StateFlow<UndoableDelete?> = _pendingUndo.asStateFlow()
+
+    /** Undo was tapped: the place or trip comes back. */
+    fun undoDelete(item: UndoableDelete) {
+        settleDelete(item)
+        when (item) {
+            is UndoableDelete.Place -> undoDeleteZone(item.zone)
+            is UndoableDelete.Trip -> undoDeleteAlarm(item.alarm)
+        }
+    }
+
+    /** The snackbar went away without Undo: the delete stands. */
+    fun settleDelete(item: UndoableDelete) {
+        _pendingUndo.compareAndSet(item, null)
     }
 
     // --- Nearby ------------------------------------------------------------------------------
@@ -465,6 +528,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     companion object {
+        /** The longest the splash waits for the lists before Home shows anyway. */
+        const val LOAD_WAIT_MS = 1_500L
+
         private const val KEY_THEME = "theme_mode"
         private const val KEY_DISMISSED_STEPS = "dismissed_setup_steps"
         private const val KEY_BLOCKED_STEPS = "blocked_setup_steps"

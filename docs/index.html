@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hush — your phone goes quiet where it should</title>
+<meta name="description" content="Hush is a free Android app that silences your phone at places you choose and wakes you before your bus or train stop. No ads, no account, open source.">
+<link rel="canonical" href="https://gailanimesh.github.io/personal-projects/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Hush — your phone goes quiet where it should">
+<meta property="og:description" content="Free Android app: silent at places you choose, and an alarm before your stop. No ads, no account.">
+<meta property="og:url" content="https://gailanimesh.github.io/personal-projects/">
+<meta name="theme-color" content="#15111B">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='28 28 52 52'%3E%3Crect x='28' y='28' width='52' height='52' rx='14' fill='%2315111B'/%3E%3Ccircle cx='42' cy='54' r='7' fill='%23C9B8FF'/%3E%3Cpath d='M52.28 41.74A16 16 0 0 1 52.28 66.26' stroke='%23C9B8FF' stroke-width='6' stroke-linecap='round' fill='none'/%3E%3Cpath d='M60 32.55A28 28 0 0 1 60 75.45' stroke='%23C9B8FF' stroke-opacity='.5' stroke-width='6' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Hush",
+  "operatingSystem": "Android 8.0 or later",
+  "applicationCategory": "UtilitiesApplication",
+  "description": "Silences your phone at places you choose and wakes you before your stop.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "INR" },
+  "license": "https://opensource.org/licenses/MIT"
+}
+</script>
+<style>
+  :root {
+    --velvet: #15111B; --velvet-2: #1E1827; --line: #33293F;
+    --ink: #F1ECF7; --muted: #B3A9C2;
+    --lilac: #C9B8FF; --lilac-deep: #2C2242; --brass: #E6B565; --brass-deep: #3A2C14;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--velvet); color: var(--ink); font: 17px/1.6 var(--sans); }
+  a { color: var(--lilac); }
+  a:focus-visible, .button:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
+
+  header.hero { padding: 72px 0 56px; }
+  .mark { width: 72px; height: 72px; border-radius: 20px; background: var(--velvet-2); border: 1px solid var(--line); display: grid; place-items: center; }
+  h1 { font: 400 clamp(2.4rem, 6vw, 3.6rem)/1.1 var(--serif); margin: 28px 0 16px; letter-spacing: -0.01em; }
+  h1 em { font-style: italic; color: var(--lilac); }
+  .lede { font-size: 1.2rem; color: var(--muted); max-width: 36em; margin: 0 0 32px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; }
+  .button { display: inline-flex; align-items: center; gap: 10px; background: var(--lilac); color: var(--velvet); text-decoration: none; font-weight: 650; padding: 15px 26px; border-radius: 999px; min-height: 48px; }
+  .button:hover { background: #D8CCFF; }
+  .fine { color: var(--muted); font-size: 0.92rem; }
+
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 { font: 400 1.9rem/1.2 var(--serif); margin: 0 0 24px; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+  .card { background: var(--velvet-2); border: 1px solid var(--line); border-radius: 20px; padding: 26px; }
+  .card h3 { margin: 0 0 8px; font: 400 1.35rem/1.3 var(--serif); }
+  .card p { margin: 0; color: var(--muted); }
+  .tag { display: inline-block; font-size: 0.8rem; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; margin-bottom: 14px; }
+  .tag.quiet { background: var(--lilac-deep); color: var(--lilac); }
+  .tag.arrival { background: var(--brass-deep); color: var(--brass); }
+
+  ol.steps { padding: 0; margin: 0; list-style: none; counter-reset: s; display: grid; gap: 14px; }
+  ol.steps li { counter-increment: s; display: grid; grid-template-columns: 40px 1fr; gap: 14px; align-items: start; }
+  ol.steps li::before { content: counter(s); width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--velvet-2); border: 1px solid var(--line); font-weight: 650; color: var(--lilac); }
+  ol.steps strong { color: var(--ink); }
+  .note { margin-top: 24px; padding: 16px 20px; border-left: 3px solid var(--brass); background: var(--velvet-2); border-radius: 0 12px 12px 0; color: var(--muted); }
+
+  ul.plain { padding-left: 1.2em; color: var(--muted); }
+  ul.plain li { margin: 6px 0; }
+  footer { padding: 40px 0 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92rem; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="mark" aria-hidden="true">
+      <svg width="44" height="44" viewBox="28 28 52 52"><circle cx="42" cy="54" r="7" fill="#C9B8FF"/><path d="M52.28 41.74A16 16 0 0 1 52.28 66.26" stroke="#C9B8FF" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M60 32.55A28 28 0 0 1 60 75.45" stroke="#C9B8FF" stroke-opacity=".5" stroke-width="6" stroke-linecap="round" fill="none"/></svg>
+    </div>
+    <h1>Your phone goes <em>quiet</em> where it should.</h1>
+    <p class="lede">Hush silences your phone at the places you choose and brings your sound back when you leave. On the bus or train, it wakes you before your stop.</p>
+    <div class="actions">
+      <a class="button" href="https://github.com/Gailanimesh/personal-projects/releases/latest/download/Hush.apk">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 20h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+        Download for Android
+      </a>
+      <span class="fine">Free · No ads · No account · Android 8.0+</span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="wrap">
+      <h2>Two things, done well</h2>
+      <div class="features">
+        <div class="card">
+          <span class="tag quiet">Quiet places</span>
+          <h3>Silent at class, work or prayer</h3>
+          <p>Save a place and Hush silences your phone once you have been there a few minutes. When you leave, it puts your ringer and volume back exactly how they were.</p>
+        </div>
+        <div class="card">
+          <span class="tag arrival">Arrival alarms</span>
+          <h3>Never miss your stop</h3>
+          <p>Pick your stop and doze off. Hush rings when you get close, based on where you are and not a timer, so traffic and delays don't matter.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <h2>How to install</h2>
+      <ol class="steps">
+        <li><span>Tap <strong>Download for Android</strong> on your phone.</span></li>
+        <li><span>Open <strong>Hush.apk</strong> from your notifications or Downloads.</span></li>
+        <li><span>If Android asks, allow your browser to <strong>install unknown apps</strong>, then go back and tap <strong>Install</strong>.</span></li>
+        <li><span>Open Hush and allow location <strong>"All the time"</strong>, so it works while the app is closed.</span></li>
+      </ol>
+      <p class="note">Hush isn't on the Play Store yet, so Play Protect may say it doesn't recognise the developer. Tap <strong>More details → Install anyway</strong>. The full source code is public on GitHub, so you can see exactly what it does.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Private by design</h2>
+      <ul class="plain">
+        <li>Your places and alarms stay on your phone. Hush has no account, no server and no analytics.</li>
+        <li>The map and search use OpenStreetMap services, which receive the positions you look up but nothing about you.</li>
+        <li>Read the full <a href="https://github.com/Gailanimesh/personal-projects/blob/main/PRIVACY.md">privacy policy</a>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Updates</h2>
+      <p class="fine" style="font-size:1rem">New versions appear on the <a href="https://github.com/Gailanimesh/personal-projects/releases">releases page</a>. Install a new APK over the old one and your places are kept. For automatic updates, add this repository to <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav>
+      <a href="https://github.com/Gailanimesh/personal-projects">Source code</a>
+      <a href="https://github.com/Gailanimesh/personal-projects/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/Gailanimesh/personal-projects/blob/main/THIRD_PARTY_NOTICES.md">Open-source credits</a>
+      <a href="https://github.com/Gailanimesh/personal-projects/issues">Report a problem</a>
+    </nav>
+    <p>© 2026 Gail Animesh K · MIT License · Map data © OpenStreetMap contributors</p>
+  </div>
+</footer>
+</body>
+</html>

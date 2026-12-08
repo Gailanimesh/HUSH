@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -63,7 +65,10 @@ fun categoryIcon(key: String?): ImageVector = when (key) {
 
 private val RADIUS_PRESETS = listOf(500, 1000, 2000, 5000)
 
-/** The Nearby tab, laid out as items of the home list so the hero scrolls away with it. */
+/**
+ * The Nearby tab, laid out as items of the home list so the hero scrolls away with it. [itemMotion]
+ * gives each item Home's list motion.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 fun LazyListScope.nearbySection(
     selectedCategories: Set<String>,
@@ -74,10 +79,11 @@ fun LazyListScope.nearbySection(
     onRadius: (Int) -> Unit,
     onSearch: () -> Unit,
     onOpenPlace: (Place) -> Unit,
-    onViewOnMap: (Place) -> Unit
+    onViewOnMap: (Place) -> Unit,
+    itemMotion: LazyItemScope.() -> Modifier = { Modifier }
 ) {
     item(key = "nearby-intro") {
-        androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 20.dp)) {
+        androidx.compose.foundation.layout.Column(itemMotion().padding(horizontal = 20.dp)) {
             Text(
                 "Find cinemas, places of worship, libraries and offices around you, then save the ones you visit.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -122,7 +128,7 @@ fun LazyListScope.nearbySection(
                 enabled = !scanning,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = Hush.colors.quiet, contentColor = Hush.colors.onQuiet),
-                modifier = Modifier.fillMaxWidth().height(52.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
             ) {
                 if (scanning) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Hush.colors.onQuiet)
@@ -161,12 +167,12 @@ fun LazyListScope.nearbySection(
             Text(
                 "${places.size} found. Tap one to set it up.",
                 style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+                modifier = itemMotion().padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
             )
         }
         itemsIndexed(places, key = { _, p -> "place-${p.id}" }) { index, place ->
             val shape = groupShape(index, places.size)
-            Box(Modifier.padding(horizontal = 16.dp)) {
+            Box(itemMotion().padding(horizontal = 16.dp)) {
                 GroupedList(shape = shape) {
                     ListRow(
                         onClick = { onOpenPlace(place) },

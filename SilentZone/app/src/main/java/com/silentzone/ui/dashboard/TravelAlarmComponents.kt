@@ -1,18 +1,16 @@
 package com.silentzone.ui.dashboard
 
 import android.location.Location
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.silentzone.data.model.TravelAlarm
 import com.silentzone.location.ProximityPolicy
@@ -24,6 +22,17 @@ import com.silentzone.ui.theme.Hush
 fun tripSummary(alarm: TravelAlarm): String {
     val distance = ProximityPolicy.formatDistance(ProximityPolicy.effectiveRadius(alarm.radius))
     return if (alarm.vibrationOnly) "Vibrates within $distance" else "Rings within $distance"
+}
+
+/** What a trip's status line says. The line animates only when this changes, never for a new distance. */
+internal enum class TripStatus { ARRIVED, WONT_RING, DISTANCE, ON, OFF }
+
+internal fun tripStatus(alarm: TravelAlarm, located: Boolean, cantWatch: Boolean = false): TripStatus = when {
+    alarm.hasTriggeredThisTrip -> TripStatus.ARRIVED
+    !alarm.isArmed -> TripStatus.OFF
+    cantWatch -> TripStatus.WONT_RING
+    located -> TripStatus.DISTANCE
+    else -> TripStatus.ON
 }
 
 @Composable
@@ -40,6 +49,8 @@ fun TripRow(
     val geo = remember(userLocation, alarm.latitude, alarm.longitude) {
         distanceAndBearing(userLocation, alarm.latitude, alarm.longitude)
     }
+    val nameColor = rowNameColor(active = armed)
+    val statusSwap = statusSwap()
     ListRow(
         onClick = onOpen,
         leading = { RouteGlyph(armed = armed, arrived = alarm.hasTriggeredThisTrip) },
@@ -47,34 +58,25 @@ fun TripRow(
             Switch(
                 checked = armed,
                 onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(checkedTrackColor = colors.arrival, checkedThumbColor = colors.onArrival),
+                colors = hushSwitchColors(colors.arrival, colors.onArrival),
                 modifier = Modifier.semantics {
                     contentDescription = if (armed) "Turn off alarm for ${alarm.name}" else "Turn on alarm for ${alarm.name}"
                 }
             )
         }
     ) {
-        Text(
-            alarm.name,
-            style = MaterialTheme.typography.titleLarge,
-            color = if (armed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        RowName(alarm.name, nameColor)
         Spacer(Modifier.height(2.dp))
-        Text(
-            tripSummary(alarm),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
+        RowSummary(tripSummary(alarm))
         Spacer(Modifier.height(2.dp))
-        when {
-            alarm.hasTriggeredThisTrip -> StatusText("Arrived. Switch on for your next trip.", MaterialTheme.colorScheme.onSurfaceVariant)
-            armed && cantWatch -> StatusText("Won't ring until setup is done", colors.alert)
-            armed && geo != null -> StatusText("${ProximityPolicy.formatDistance(geo.first)} to go", colors.arrival)
-            armed -> StatusText("On", colors.arrival)
-            else -> StatusText("Off", MaterialTheme.colorScheme.onSurfaceVariant)
+        AnimatedContent(tripStatus(alarm, located = geo != null, cantWatch = cantWatch), transitionSpec = { statusSwap }, label = "tripStatus") { status ->
+            when (status) {
+                TripStatus.ARRIVED -> StatusText("Arrived. Switch on for your next trip.", MaterialTheme.colorScheme.onSurfaceVariant)
+                TripStatus.WONT_RING -> StatusText("Won't ring until setup is done", colors.alert)
+                TripStatus.DISTANCE -> StatusText(geo?.let { "${ProximityPolicy.formatDistance(it.first)} to go" }.orEmpty(), colors.arrival)
+                TripStatus.ON -> StatusText("On", colors.arrival)
+                TripStatus.OFF -> StatusText("Off", MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
