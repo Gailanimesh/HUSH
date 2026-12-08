@@ -30,8 +30,8 @@ android {
         applicationId = "com.silentzone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.1.2"
 
         buildConfigField("String", "CONTACT_URL", "\"https://github.com/Gailanimesh/HUSH\"")
         buildConfigField(
@@ -53,6 +53,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs beside the public app, so testing on a phone never touches its places.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             // Phones are ARM. MapLibre's x86 libraries (emulators, a few Chromebooks) doubled the
             // download to 45 MB, so the public build leaves them out; debug builds keep them.

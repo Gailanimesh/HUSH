@@ -67,8 +67,11 @@ import com.silentzone.ui.theme.hushSpring
 import com.silentzone.ui.theme.hushTween
 import com.silentzone.ui.theme.motionSpring
 
-/** The status-bar scrim stays a touch see-through, so content can be sensed scrolling under it. */
-private const val SCRIM_OPACITY = 0.94f
+/**
+ * The status-bar scrim is solid: even 6% see-through let the large hero title show behind the
+ * clock and status icons on a real phone.
+ */
+private const val SCRIM_OPACITY = 1f
 
 /**
  * Whether the tabs are pinned under the status bar: they have scrolled up to [pinAtPx], where the

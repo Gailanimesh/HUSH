@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.media.AudioManager
+import android.provider.Settings
 import android.util.Log
 
 /**
@@ -35,12 +36,15 @@ object ZoneSoundMode {
     /** Silent and DND need "Do Not Disturb access"; vibrate works without it. */
     fun needsPolicyAccess(mode: Int): Boolean = normalize(mode) != VIBRATE
 
-    /** Higher wins when several overlapping zones hold the phone at once. */
+    /**
+     * Higher wins when several overlapping zones hold the phone at once. Silent outranks Do Not
+     * Disturb: on Android 9+ it is Do Not Disturb with the ringer's vibration muted as well.
+     */
     internal fun strictness(mode: Int): Int = when (mode) {
         LEGACY_DND_TOTAL_SILENCE -> 5
         LEGACY_DND_ALARMS_ONLY -> 4
-        DO_NOT_DISTURB -> 3
-        SILENT -> 2
+        SILENT -> 3
+        DO_NOT_DISTURB -> 2
         else -> 1
     }
 }
@@ -159,7 +163,8 @@ class SoundProfileManager(context: Context) {
             .getOrDefault(-1)
         prefs.edit()
             .putBoolean(KEY_IS_SILENCED, true)
-            .putInt(KEY_ORIGINAL_RINGER_MODE, audioManager.ringerMode)
+            // The real mode: with Do Not Disturb on, getRingerMode() says silent even on vibrate.
+            .putInt(KEY_ORIGINAL_RINGER_MODE, internalRingerMode())
             .putInt(KEY_ORIGINAL_FILTER, notificationManager.currentInterruptionFilter)
             .putInt(KEY_ORIGINAL_RING_VOL, ringVolume)
             .apply()
@@ -206,13 +211,28 @@ class SoundProfileManager(context: Context) {
 
         // 2. Ringer mode exactly as it was.
         val validRinger = ringer in AudioManager.RINGER_MODE_SILENT..AudioManager.RINGER_MODE_NORMAL
-        if (validRinger && audioManager.ringerMode != ringer) {
+        if (validRinger && internalRingerMode() != ringer) {
             try {
+                // While Do Not Disturb is on, Android keeps a silenced ringer silent whatever an
+                // app asks, so lift it for a moment; the user's own filter is put back below.
+                if (policyAccess && ringer != AudioManager.RINGER_MODE_SILENT &&
+                    internalRingerMode() == AudioManager.RINGER_MODE_SILENT &&
+                    notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+                ) {
+                    notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+                }
                 audioManager.ringerMode = ringer
             } catch (e: SecurityException) {
                 Log.w(TAG, "Ringer restore to $ringer refused", e)
                 ok = false
             }
+        }
+
+        // Android 9+ may turn Do Not Disturb off when an app moves the ringer out of silent, which
+        // would drop a user's own Do Not Disturb that was on before the zone. Put it back.
+        if (policyAccess && validFilter && notificationManager.currentInterruptionFilter != filter) {
+            runCatching { notificationManager.setInterruptionFilter(filter) }
+                .onFailure { Log.w(TAG, "Could not re-apply interruption filter $filter", it) }
         }
 
         // 3. Ring volume only matters when the phone rings again.
@@ -242,15 +262,21 @@ class SoundProfileManager(context: Context) {
                         else -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
                     }
                     // Priority DND keeps the user's starred-contact exceptions working, so the
-                    // ringer itself is left alone.
+                    // ringer itself is left alone. Coming down from a Silent zone, unmute it first:
+                    // the ringer can only leave silent while Do Not Disturb is off.
+                    val snapshotRinger = prefs.getInt(KEY_ORIGINAL_RINGER_MODE, AudioManager.RINGER_MODE_NORMAL)
+                    if (internalRingerMode() == AudioManager.RINGER_MODE_SILENT &&
+                        snapshotRinger != AudioManager.RINGER_MODE_SILENT
+                    ) {
+                        notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+                        audioManager.ringerMode = snapshotRinger
+                    }
                     notificationManager.setInterruptionFilter(filter)
                     true
                 }
                 ZoneSoundMode.SILENT -> {
                     if (!policyAccess) return audioVibrate()
-                    leaveOurDnd(snapshotFilter)
-                    audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                    true
+                    enterSilent()
                 }
                 else -> {
                     if (policyAccess) leaveOurDnd(snapshotFilter)
@@ -274,6 +300,37 @@ class SoundProfileManager(context: Context) {
             notificationManager.setInterruptionFilter(snapshotFilter)
         }
     }
+
+    /**
+     * Android 9+ turns an app's request for silent into "turn on Do Not Disturb" and only mutes
+     * the ringer if it was ringing: from vibrate the phone keeps vibrating (seen on a Realme with
+     * Android 13). Passing through Normal first makes it truly silent, with no ring and no
+     * vibration. Do Not Disturb still comes on with it; Android doesn't let an app avoid that.
+     */
+    private fun enterSilent(): Boolean {
+        // Already silent: leave it, or every re-apply would flicker Do Not Disturb off and on.
+        if (internalRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+            if (audioManager.ringerMode != AudioManager.RINGER_MODE_SILENT) {
+                audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
+            }
+            return true
+        }
+        if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        }
+        audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
+        val reached = internalRingerMode() == AudioManager.RINGER_MODE_SILENT
+        if (!reached) Log.w(TAG, "Phone stayed at ringer ${internalRingerMode()} after asking for silent")
+        return true
+    }
+
+    /**
+     * The ringer mode the phone actually uses. [AudioManager.getRingerMode] reports "silent"
+     * whenever Do Not Disturb is on, even while the phone still vibrates.
+     */
+    private fun internalRingerMode(): Int =
+        runCatching { Settings.Global.getInt(appContext.contentResolver, Settings.Global.MODE_RINGER) }
+            .getOrDefault(audioManager.ringerMode)
 
     private fun audioVibrate(): Boolean {
         audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE

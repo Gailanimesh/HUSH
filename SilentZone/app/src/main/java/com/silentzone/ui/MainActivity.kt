@@ -115,6 +115,10 @@ class MainActivity : ComponentActivity() {
         val giveUpAt = SystemClock.uptimeMillis() + DashboardViewModel.LOAD_WAIT_MS
         splash.setKeepOnScreenCondition { !viewModel.listsLoaded.value && SystemClock.uptimeMillis() < giveUpAt }
         if (readReduceMotion(this)) return
+        // Android 12 and 13 can crash handing the splash view to the app
+        // (ActivityThread.syncTransferSplashscreenViewTransaction, fixed in 14). Seen on a Realme
+        // with Android 13 right after an update, so those versions keep the system's own exit.
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.TIRAMISU) return
         splash.setOnExitAnimationListener { provider ->
             provider.view.animate()
                 .alpha(0f)

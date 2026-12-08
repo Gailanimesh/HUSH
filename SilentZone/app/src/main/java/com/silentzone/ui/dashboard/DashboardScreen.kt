@@ -250,6 +250,7 @@ fun DashboardScreen(
             SetupStep.FULL_SCREEN_ALERTS -> PermissionHandler.openFullScreenIntentSettings(context)
             SetupStep.DND_ACCESS -> PermissionHandler.openNotificationPolicySettings(context)
             SetupStep.BACKGROUND_RESTRICTED -> PermissionHandler.openAppSettings(context)
+            SetupStep.UNUSED_APP_PAUSE -> PermissionHandler.openUnusedAppSettings(context)
             SetupStep.BATTERY -> PermissionHandler.requestBatteryExemption(context)
             SetupStep.PHONE_MAKER -> viewModel.openPhoneMakerSettings(context)
         }
@@ -547,6 +548,7 @@ private fun copyFor(step: SetupStep, phoneMakerStopped: Boolean, blocked: Boolea
     SetupStep.FULL_SCREEN_ALERTS -> StepCopy("Allow lock-screen alarms", "Lets an arrival alarm fill the screen while your phone is locked.", "Open settings")
     SetupStep.DND_ACCESS -> StepCopy("Allow Do Not Disturb access", "Needed for Silent and Do Not Disturb places. Without it, those places use vibrate.", "Open settings")
     SetupStep.BACKGROUND_RESTRICTED -> StepCopy("Battery use for Hush is Restricted", "Android won't run Hush while it's closed, so places and trips stop working. In App info, open Battery and choose Unrestricted.", "Open App info")
+    SetupStep.UNUSED_APP_PAUSE -> StepCopy("Turn off \"Pause app activity if unused\"", "If you don't open Hush for a while, Android takes its permissions away and stops it, and places and trips stop working. In App info, turn this switch off.", "Open App info")
     SetupStep.BATTERY -> StepCopy("Keep Hush running in the background", "Otherwise Android pauses Hush to save battery, and places and trips only react once you open it. Hush uses GPS only near your places.", "Allow")
     SetupStep.PHONE_MAKER -> {
         val maker = PhoneMakerSettings.current()

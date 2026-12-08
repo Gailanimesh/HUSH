@@ -35,6 +35,9 @@ enum class SetupStep(val required: Boolean) {
     // Without these three, Android or the phone maker stops Hush in the background and nothing is
     // allowed to restart it, so places and trips only fire once the app is opened again.
     BACKGROUND_RESTRICTED(required = true),
+    // "Pause app activity if unused": after a few months without being opened, Android takes
+    // Hush's permissions away and stops it, which is exactly how a background app is used.
+    UNUSED_APP_PAUSE(required = true),
     BATTERY(required = true),
     PHONE_MAKER(required = true),
     FULL_SCREEN_ALERTS(required = false),
@@ -52,6 +55,8 @@ data class PermissionStatus(
     val isBatteryOptimizationIgnored: Boolean,
     /** Battery use set to "Restricted": Android won't run Hush at all while it is closed. */
     val isBackgroundRestricted: Boolean = false,
+    /** Android 11+ "Pause app activity if unused" is on for Hush. */
+    val pausedWhenUnused: Boolean = false,
     /** This phone's maker has its own app killer and the user hasn't been through its settings. */
     val phoneMakerStepPending: Boolean = false,
     /** Hush found its tracker stopped since the user last went through the maker's settings. */
@@ -65,6 +70,7 @@ data class PermissionStatus(
             if (!hasBackgroundLocation) add(SetupStep.BACKGROUND_LOCATION)
             if (!hasNotificationPermission) add(SetupStep.NOTIFICATIONS)
             if (isBackgroundRestricted) add(SetupStep.BACKGROUND_RESTRICTED)
+            if (pausedWhenUnused) add(SetupStep.UNUSED_APP_PAUSE)
             if (!isBatteryOptimizationIgnored) add(SetupStep.BATTERY)
             if (phoneMakerStepPending) add(SetupStep.PHONE_MAKER)
             if (!canUseFullScreenIntent) add(SetupStep.FULL_SCREEN_ALERTS)
@@ -78,7 +84,7 @@ data class PermissionStatus(
     val readiness: Readiness
         get() = when {
             !canRunInBackground -> Readiness.PAUSED
-            isBackgroundRestricted || !isBatteryOptimizationIgnored || phoneMakerStepPending -> Readiness.AT_RISK
+            isBackgroundRestricted || pausedWhenUnused || !isBatteryOptimizationIgnored || phoneMakerStepPending -> Readiness.AT_RISK
             else -> Readiness.READY
         }
 
@@ -120,6 +126,7 @@ object PermissionHandler {
             isBatteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
             isBackgroundRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 activityManager?.isBackgroundRestricted == true,
+            pausedWhenUnused = isPausedWhenUnused(context),
             phoneMakerStepPending = vendorPending,
             phoneMakerStoppedHush = vendorPending && BackgroundHealth.interruptedAt(context) > 0L
         )
@@ -132,6 +139,24 @@ object PermissionHandler {
         } else {
             @Suppress("DEPRECATION")
             lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    /** True when Android 11+ may take Hush's permissions away after months without opening it. */
+    fun isPausedWhenUnused(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            runCatching { !context.packageManager.isAutoRevokeWhitelisted }.getOrDefault(false)
+
+    /** Opens the screen with the "Pause app activity if unused" switch (App info on most phones). */
+    fun openUnusedAppSettings(context: Context) {
+        try {
+            context.startActivity(
+                androidx.core.content.IntentCompat
+                    .createManageUnusedAppRestrictionsIntent(context, context.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            openAppSettings(context)
         }
     }
 

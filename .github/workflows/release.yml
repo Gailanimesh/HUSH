@@ -5,7 +5,8 @@ name: Release Hush
 #   HUSH_KEYSTORE_PASSWORD
 #   HUSH_KEY_ALIAS
 #   HUSH_KEY_PASSWORD
-# Release builds made here carry no Ola Maps key, so they use the free OpenStreetMap services.
+# Optional: OLA_MAPS_API_KEY adds Ola's maps and satellite view; without it the free
+# OpenStreetMap services are used.
 on:
   push:
     tags: ['v*']
@@ -56,6 +57,21 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > keystore.properties
 
+      - name: Add the Ola Maps key (optional)
+        working-directory: SilentZone
+        env:
+          OLA_MAPS_API_KEY: ${{ secrets.OLA_MAPS_API_KEY }}
+        run: |
+          # With a key the app gets Ola's maps and satellite view; without one it uses the free
+          # OpenStreetMap services. The key ends up inside the public APK, so use one made only
+          # for Hush, with usage alerts on.
+          if [ -n "$OLA_MAPS_API_KEY" ]; then
+            echo "OLA_MAPS_API_KEY=$OLA_MAPS_API_KEY" >> local.properties
+            echo "Building with the Ola Maps key."
+          else
+            echo "No Ola Maps key: building with the free OpenStreetMap services."
+          fi
+
       - name: Test, lint and build the signed APK
         working-directory: SilentZone
         run: bash gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
@@ -80,4 +96,4 @@ jobs:
 
       - name: Remove signing files
         if: always()
-        run: rm -f "$RUNNER_TEMP/hush-upload.jks" SilentZone/keystore.properties
+        run: rm -f "$RUNNER_TEMP/hush-upload.jks" SilentZone/keystore.properties SilentZone/local.properties

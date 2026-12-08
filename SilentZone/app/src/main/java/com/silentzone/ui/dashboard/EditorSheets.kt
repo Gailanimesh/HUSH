@@ -9,13 +9,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,10 +67,10 @@ import com.silentzone.ui.components.FieldLabel
 import com.silentzone.ui.components.SegmentedChoice
 import com.silentzone.ui.theme.FigureStyle
 import com.silentzone.ui.theme.Hush
-import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private val DELAY_OPTIONS = listOf(0, 2, 5, 10, 15, 30)
 
@@ -85,7 +90,12 @@ fun ZoneEditorSheet(
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accent = Hush.colors.quiet
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        modifier = Modifier.belowStatusBar(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
         SheetBody {
             Text(
                 if (draft.id == 0L) "New quiet place" else "Edit place",
@@ -147,7 +157,7 @@ fun ZoneEditorSheet(
             Spacer(Modifier.height(10.dp))
             Hint(
                 when (ZoneSoundMode.normalize(draft.targetMode)) {
-                    ZoneSoundMode.SILENT -> "No ring and no vibration. Alarms still sound."
+                    ZoneSoundMode.SILENT -> "No ring and no vibration. Android turns on Do Not Disturb with it. Alarms still sound."
                     ZoneSoundMode.DO_NOT_DISTURB -> "Turns on Do Not Disturb, keeping your usual exceptions such as starred contacts."
                     else -> "Calls and notifications vibrate instead of ringing."
                 }
@@ -199,7 +209,12 @@ fun AlarmEditorSheet(
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accent = Hush.colors.arrival
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        modifier = Modifier.belowStatusBar(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
         SheetBody {
             Text(
                 if (draft.id == 0L) "New trip" else "Edit trip",
@@ -453,3 +468,12 @@ private fun Notice(text: String, action: String? = null, onAction: () -> Unit = 
         }
     }
 }
+
+/**
+ * A tall sheet opens all the way up; without this its top (handle and title) slides under the
+ * status bar and its icons. The sheet stays anchored to the bottom, so short sheets are unchanged.
+ */
+@Composable
+private fun Modifier.belowStatusBar(): Modifier =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+

@@ -78,6 +78,21 @@ class SoundProfileManagerTest {
         assertFalse(sound.isAppSilencing())
     }
 
+    @Test fun silentOutranksDndAndHandsBackTheUsualRingerWhenItLeaves() {
+        audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+        sound.captureAndApplyZone(1L, ZoneSoundMode.DO_NOT_DISTURB)
+        sound.captureAndApplyZone(2L, ZoneSoundMode.SILENT)
+        assertEquals(AudioManager.RINGER_MODE_SILENT, audio.ringerMode)
+
+        sound.releaseZoneAndRestore(2L)
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, notifications.currentInterruptionFilter)
+        assertEquals(AudioManager.RINGER_MODE_VIBRATE, audio.ringerMode)
+
+        sound.releaseZoneAndRestore(1L)
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, notifications.currentInterruptionFilter)
+        assertEquals(AudioManager.RINGER_MODE_VIBRATE, audio.ringerMode)
+    }
+
     @Test fun silentFallsBackToVibrateWithoutDndAccess() {
         shadowOf(notifications).setNotificationPolicyAccessGranted(false)
         assertTrue(sound.captureAndApplyZone(1L, ZoneSoundMode.SILENT))
