@@ -30,8 +30,8 @@ android {
         applicationId = "com.silentzone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
 
         buildConfigField("String", "CONTACT_URL", "\"https://github.com/Gailanimesh/HUSH\"")
         buildConfigField(
@@ -54,6 +54,11 @@ android {
 
     buildTypes {
         release {
+            // Phones are ARM. MapLibre's x86 libraries (emulators, a few Chromebooks) doubled the
+            // download to 45 MB, so the public build leaves them out; debug builds keep them.
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
