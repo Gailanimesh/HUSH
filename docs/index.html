@@ -3,25 +3,65 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hush — your phone goes quiet where it should</title>
-<meta name="description" content="Hush is a free Android app that silences your phone at places you choose and wakes you before your bus or train stop. No ads, no account, open source.">
+<title>Hush – Free Auto Silent by Location &amp; Stop Alarm App for Android</title>
+<meta name="description" content="Hush is a free, open-source Android app that puts your phone on silent at places you choose and wakes you before your bus or train stop. No ads, no account.">
 <link rel="canonical" href="https://gailanimesh.github.io/HUSH/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="author" content="Gail Animesh K">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Hush — your phone goes quiet where it should">
-<meta property="og:description" content="Free Android app: silent at places you choose, and an alarm before your stop. No ads, no account.">
+<meta property="og:site_name" content="Hush">
+<meta property="og:locale" content="en_IN">
+<meta property="og:title" content="Hush – your phone goes quiet where it should">
+<meta property="og:description" content="Free Android app: auto-silent at places you choose, and an alarm before your bus or train stop. No ads, no account, open source.">
 <meta property="og:url" content="https://gailanimesh.github.io/HUSH/">
+<meta property="og:image" content="https://gailanimesh.github.io/HUSH/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Hush app: your phone goes quiet where it should.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Hush – your phone goes quiet where it should">
+<meta name="twitter:description" content="Free Android app: auto-silent at places you choose, and an alarm before your stop.">
+<meta name="twitter:image" content="https://gailanimesh.github.io/HUSH/og.png">
 <meta name="theme-color" content="#15111B">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='28 28 52 52'%3E%3Crect x='28' y='28' width='52' height='52' rx='14' fill='%2315111B'/%3E%3Ccircle cx='42' cy='54' r='7' fill='%23C9B8FF'/%3E%3Cpath d='M52.28 41.74A16 16 0 0 1 52.28 66.26' stroke='%23C9B8FF' stroke-width='6' stroke-linecap='round' fill='none'/%3E%3Cpath d='M60 32.55A28 28 0 0 1 60 75.45' stroke='%23C9B8FF' stroke-opacity='.5' stroke-width='6' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "Hush",
-  "operatingSystem": "Android 8.0 or later",
-  "applicationCategory": "UtilitiesApplication",
-  "description": "Silences your phone at places you choose and wakes you before your stop.",
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "INR" },
-  "license": "https://opensource.org/licenses/MIT"
+  "@graph": [
+    {
+      "@type": "MobileApplication",
+      "name": "Hush",
+      "url": "https://gailanimesh.github.io/HUSH/",
+      "downloadUrl": "https://github.com/Gailanimesh/HUSH/releases/latest/download/Hush.apk",
+      "installUrl": "https://github.com/Gailanimesh/HUSH/releases/latest/download/Hush.apk",
+      "image": "https://gailanimesh.github.io/HUSH/icon-512.png",
+      "operatingSystem": "Android 8.0 or later",
+      "applicationCategory": "UtilitiesApplication",
+      "description": "Free Android app that puts your phone on silent at places you choose and wakes you before your bus or train stop.",
+      "featureList": ["Auto-silent, vibrate or Do Not Disturb by location", "Restores your ringer and volume when you leave", "Arrival alarm before your bus or train stop", "No account, no ads, no analytics"],
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "INR" },
+      "license": "https://opensource.org/licenses/MIT",
+      "codeRepository": "https://github.com/Gailanimesh/HUSH",
+      "author": { "@type": "Person", "name": "Gail Animesh K" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "How do I make my Android phone go silent automatically at a place?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Install Hush, save the place on the map and choose vibrate, silent or Do Not Disturb. Hush switches when you arrive and puts your sound back when you leave." } },
+        { "@type": "Question", "name": "Can Hush wake me before my bus or train stop?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Pick your stop and Hush rings when you get close, based on your location rather than a timer, so delays don't matter." } },
+        { "@type": "Question", "name": "Why does Do Not Disturb come on when Hush makes my phone silent?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Most Android phones only let apps reach full silent by also turning on Do Not Disturb. Hush detects this on your phone and labels the option Silent + DND. Choose Vibrate if you don't want DND." } },
+        { "@type": "Question", "name": "Is Hush free and safe?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Hush is free with no ads, no account and no analytics. Your places stay on your phone, and the full source code is public on GitHub under the MIT License." } }
+      ]
+    }
+  ]
 }
 </script>
 <style>
@@ -67,6 +107,10 @@
 
   ul.plain { padding-left: 1.2em; color: var(--muted); }
   ul.plain li { margin: 6px 0; }
+  details { background: var(--velvet-2); border: 1px solid var(--line); border-radius: 14px; padding: 0 20px; margin: 0 0 12px; }
+  summary { cursor: pointer; padding: 16px 0; font-weight: 600; }
+  summary:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+  details p { margin: 0 0 18px; color: var(--muted); }
   footer { padding: 40px 0 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92rem; }
   footer nav { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 12px; }
 </style>
@@ -130,6 +174,17 @@
         <li>The map and search use OpenStreetMap services, which receive the positions you look up but nothing about you.</li>
         <li>Read the full <a href="https://github.com/Gailanimesh/HUSH/blob/main/PRIVACY.md">privacy policy</a>.</li>
       </ul>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <h2>Questions</h2>
+      <details><summary>How do I make my Android phone go silent automatically at a place?</summary><p>Install Hush, save the place on the map and choose vibrate, silent or Do Not Disturb. Hush switches when you arrive and puts your sound back when you leave.</p></details>
+      <details><summary>Can Hush wake me before my bus or train stop?</summary><p>Yes. Pick your stop and Hush rings when you get close, based on your location rather than a timer, so delays don't matter.</p></details>
+      <details><summary>Why does Do Not Disturb come on when Hush makes my phone silent?</summary><p>Most Android phones only let apps reach full silent by also turning on Do Not Disturb. Hush detects this on your phone and labels the option <strong>Silent + DND</strong>. Choose <strong>Vibrate</strong> if you don't want DND.</p></details>
+      <details><summary>Is Hush free and safe?</summary><p>Hush is free with no ads, no account and no analytics. Your places stay on your phone, and the full <a href="https://github.com/Gailanimesh/HUSH">source code</a> is public on GitHub under the MIT License.</p></details>
+      <details><summary>Hush stops working after a while. What can I do?</summary><p>Some phones (Realme, Oppo, Xiaomi, Vivo, Samsung and others) close apps to save battery. Open Hush and follow every step on its setup checklist, including allowing background activity and turning off "Pause app activity if unused".</p></details>
     </div>
   </section>
 
