@@ -44,6 +44,7 @@ class SilentZoneApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.silentzone.sound.SilentBehaviour.load(this)
 
         // Channels must exist before any service posts to them.
         TravelAlarmNotifier(this)

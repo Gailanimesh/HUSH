@@ -36,6 +36,9 @@ class SoundProfileManagerTest {
         sound.resetAllSilencing()
     }
 
+    // The manager learns how the (shadow) phone behaves; don't let that leak into other tests.
+    @org.junit.After fun forgetSilentBehaviour() = com.silentzone.sound.SilentBehaviour.resetForTests()
+
     @Test fun exitRestoresVibrateWhenPhoneWasOnVibrateBefore() {
         audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
         assertTrue(sound.captureAndApplyZone(1L, ZoneSoundMode.SILENT))
@@ -91,6 +94,15 @@ class SoundProfileManagerTest {
         sound.releaseZoneAndRestore(1L)
         assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, notifications.currentInterruptionFilter)
         assertEquals(AudioManager.RINGER_MODE_VIBRATE, audio.ringerMode)
+    }
+
+    @Test fun silentIsNamedForWhatThisPhoneDoes() {
+        // Until Hush has seen a Silent place, assume stock Android, which turns DND on with it.
+        assertEquals("Silent + DND", ZoneSoundMode.getLabel(ZoneSoundMode.SILENT))
+        // This (shadow) phone silences without turning DND on: from now on it is plain Silent.
+        sound.captureAndApplyZone(1L, ZoneSoundMode.SILENT)
+        assertEquals("Silent", ZoneSoundMode.getLabel(ZoneSoundMode.SILENT))
+        assertEquals("silent", ZoneSoundMode.inSentence(ZoneSoundMode.SILENT))
     }
 
     @Test fun silentFallsBackToVibrateWithoutDndAccess() {

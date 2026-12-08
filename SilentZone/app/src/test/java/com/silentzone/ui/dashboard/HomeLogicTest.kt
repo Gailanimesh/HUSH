@@ -47,7 +47,7 @@ class HomeLogicTest {
     fun otherQuietPlacesAreCountedInTheDetail() {
         val one = heroCopy(sound(quiet = listOf(zone("Library", ZoneSoundMode.SILENT), zone("Office"))), activeZones = 2)
         assertEquals("Quiet at Library", one.headline)
-        assertEquals("Silent until you leave. Also quiet at 1 more place. Your earlier settings come back after.", one.detail)
+        assertEquals("Silent + DND until you leave. Also quiet at 1 more place. Your earlier settings come back after.", one.detail)
 
         val three = heroCopy(sound(quiet = listOf(zone("A"), zone("B"), zone("C"), zone("D"))), activeZones = 4)
         assertEquals("Vibrate until you leave. Also quiet at 3 more places. Your earlier settings come back after.", three.detail)

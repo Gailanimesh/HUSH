@@ -84,7 +84,7 @@ class TravelAlarmNotifier(context: Context) {
             context.getString(R.string.notif_restored_title)
         }
         val text = if (isSilenced) {
-            context.getString(R.string.notif_quiet_text, ZoneSoundMode.getLabel(targetMode).lowercase())
+            context.getString(R.string.notif_quiet_text, ZoneSoundMode.inSentence(targetMode))
         } else {
             context.getString(R.string.notif_restored_text, zoneName)
         }

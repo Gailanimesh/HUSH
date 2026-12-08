@@ -27,10 +27,18 @@ object ZoneSoundMode {
         else -> VIBRATE
     }
 
+    /** Silent is named with DND on phones that turn Do Not Disturb on with it; see [SilentBehaviour]. */
     fun getLabel(mode: Int): String = when (normalize(mode)) {
-        SILENT -> "Silent"
+        SILENT -> if (SilentBehaviour.bringsDnd) "Silent + DND" else "Silent"
         DO_NOT_DISTURB -> "Do Not Disturb"
         else -> "Vibrate"
+    }
+
+    /** The mode inside a sentence: "Your phone is on silent with Do Not Disturb until you leave." */
+    fun inSentence(mode: Int): String = when (normalize(mode)) {
+        SILENT -> if (SilentBehaviour.bringsDnd) "silent with Do Not Disturb" else "silent"
+        DO_NOT_DISTURB -> "Do Not Disturb"
+        else -> "vibrate"
     }
 
     /** Silent and DND need "Do Not Disturb access"; vibrate works without it. */
@@ -47,6 +55,46 @@ object ZoneSoundMode {
         DO_NOT_DISTURB -> 2
         else -> 1
     }
+}
+
+/**
+ * Whether this phone turns on Do Not Disturb when an app silences it. Stock Android does (and so
+ * does a Realme with Android 13, checked); some phone makers may not. Hush learns it the first
+ * time a Silent place takes hold, so the name and the editor's explanation are true on each phone.
+ */
+object SilentBehaviour {
+    const val UNKNOWN = 0
+    const val BRINGS_DND = 1
+    const val PLAIN = 2
+
+    private const val PREFS = "silent_behaviour"
+    private const val KEY = "behaviour"
+
+    @Volatile
+    var value: Int = UNKNOWN
+        private set
+
+    /** Until Hush has seen otherwise, assume what stock Android does. */
+    val bringsDnd: Boolean get() = value != PLAIN
+
+    fun load(context: Context) {
+        value = prefs(context).getInt(KEY, UNKNOWN)
+    }
+
+    internal fun record(context: Context, bringsDnd: Boolean) {
+        val next = if (bringsDnd) BRINGS_DND else PLAIN
+        if (next == value) return
+        value = next
+        prefs(context).edit().putInt(KEY, next).apply()
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun resetForTests() {
+        value = UNKNOWN
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
 /**
@@ -315,10 +363,18 @@ class SoundProfileManager(context: Context) {
             }
             return true
         }
+        val filterBefore = notificationManager.currentInterruptionFilter
         if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
             audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
         }
         audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
+        // Learn whether this phone brings Do Not Disturb with silent (only knowable if it was off).
+        if (filterBefore == NotificationManager.INTERRUPTION_FILTER_ALL) {
+            SilentBehaviour.record(
+                appContext,
+                notificationManager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+            )
+        }
         val reached = internalRingerMode() == AudioManager.RINGER_MODE_SILENT
         if (!reached) Log.w(TAG, "Phone stayed at ringer ${internalRingerMode()} after asking for silent")
         return true

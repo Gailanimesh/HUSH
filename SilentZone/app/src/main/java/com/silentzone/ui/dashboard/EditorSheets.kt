@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.silentzone.location.ProximityPolicy
+import com.silentzone.sound.SilentBehaviour
 import com.silentzone.sound.ZoneSoundMode
 import com.silentzone.ui.components.FieldLabel
 import com.silentzone.ui.components.SegmentedChoice
@@ -157,7 +158,11 @@ fun ZoneEditorSheet(
             Spacer(Modifier.height(10.dp))
             Hint(
                 when (ZoneSoundMode.normalize(draft.targetMode)) {
-                    ZoneSoundMode.SILENT -> "No ring and no vibration. Android turns on Do Not Disturb with it. Alarms still sound."
+                    ZoneSoundMode.SILENT -> when (SilentBehaviour.value) {
+                        SilentBehaviour.PLAIN -> "No ring and no vibration. Alarms still sound."
+                        SilentBehaviour.BRINGS_DND -> "No ring and no vibration. This phone only lets apps do this by also turning on Do Not Disturb, so DND comes on too. Alarms still sound."
+                        else -> "No ring and no vibration. Most phones only let apps do this by also turning on Do Not Disturb, so DND will likely come on too. Alarms still sound."
+                    }
                     ZoneSoundMode.DO_NOT_DISTURB -> "Turns on Do Not Disturb, keeping your usual exceptions such as starred contacts."
                     else -> "Calls and notifications vibrate instead of ringing."
                 }

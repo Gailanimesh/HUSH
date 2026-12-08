@@ -14,7 +14,7 @@ import com.silentzone.sound.SoundProfileManager
  *
  *   adb shell am broadcast -n com.silentzone.debug/com.silentzone.debug.SoundProbeReceiver --es op ringer:0
  *
- * Ops: ringer:<mode>, adjust:<direction>, filter:<filter>, zone:<id>:<mode>, release:<id>, state.
+ * Ops: ringer:<mode>, adjust:<direction>[:flags], vol:<stream>:<index>[:flags], filter:<filter>, zone:<id>:<mode>, release:<id>, state.
  */
 class SoundProbeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -25,7 +25,8 @@ class SoundProbeReceiver : BroadcastReceiver() {
         val result = runCatching {
             when (parts[0]) {
                 "ringer" -> audio.ringerMode = parts[1].toInt()
-                "adjust" -> audio.adjustStreamVolume(AudioManager.STREAM_RING, parts[1].toInt(), 0)
+                "adjust" -> audio.adjustStreamVolume(AudioManager.STREAM_RING, parts[1].toInt(), parts.getOrNull(2)?.toInt() ?: 0)
+                "vol" -> audio.setStreamVolume(parts[1].toInt(), parts[2].toInt(), parts.getOrNull(3)?.toInt() ?: 0)
                 "filter" -> nm.setInterruptionFilter(parts[1].toInt())
                 "zone" -> SoundProfileManager(context).captureAndApplyZone(parts[1].toLong(), parts[2].toInt())
                 "release" -> SoundProfileManager(context).releaseZoneAndRestore(parts[1].toLong())
@@ -35,7 +36,7 @@ class SoundProbeReceiver : BroadcastReceiver() {
         Log.i(
             "SoundProbe",
             "op=$op result=$result ringer=${audio.ringerMode} filter=${nm.currentInterruptionFilter} " +
-                "ringVol=${audio.getStreamVolume(AudioManager.STREAM_RING)} policy=${nm.isNotificationPolicyAccessGranted}"
+                "ringVol=${audio.getStreamVolume(AudioManager.STREAM_RING)} notifVol=${audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)} policy=${nm.isNotificationPolicyAccessGranted}"
         )
     }
 }

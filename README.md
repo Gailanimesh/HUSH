@@ -8,7 +8,7 @@ No ads, no account, no tracking. Android 8.0 or later.
 
 ## What it does
 
-- **Quiet places.** Save a place such as a classroom, office, cinema or place of worship. After you have been there a few minutes, Hush switches your phone to vibrate, silent or Do Not Disturb. When you leave, it restores your ringer and volume exactly as they were.
+- **Quiet places.** Save a place such as a classroom, office, cinema or place of worship. After you have been there a few minutes, Hush switches your phone to vibrate, silent (Android turns on Do Not Disturb with it) or Do Not Disturb. When you leave, it restores your ringer and volume exactly as they were.
 - **Arrival alarms.** Pick your stop and Hush rings when you get close. It works from where you are, not a timer, so traffic and delays don't matter.
 - **Works in the background.** Both features keep working with the app closed and after a restart, and Hush uses less GPS while you are still to save battery.
 - **Private.** Your places and alarms stay on your phone. Maps and search use OpenStreetMap services.

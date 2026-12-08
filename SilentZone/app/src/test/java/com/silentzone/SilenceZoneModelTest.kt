@@ -103,7 +103,7 @@ class SilenceZoneModelTest {
             targetMode = com.silentzone.sound.ZoneSoundMode.DO_NOT_DISTURB
         )
 
-        assertEquals("Silent", com.silentzone.sound.ZoneSoundMode.getLabel(silentZone.targetMode))
+        assertEquals("Silent + DND", com.silentzone.sound.ZoneSoundMode.getLabel(silentZone.targetMode))
         assertEquals("Vibrate", com.silentzone.sound.ZoneSoundMode.getLabel(vibrateZone.targetMode))
         assertEquals("Do Not Disturb", com.silentzone.sound.ZoneSoundMode.getLabel(dndZone.targetMode))
 
