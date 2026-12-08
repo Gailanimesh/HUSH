@@ -1,0 +1,17 @@
+{
+  "voice": "af_heart",
+  "speed": 0.95,
+  "lines": [
+    { "id": "phone",    "text": "This is your phone." },
+    { "id": "rings",    "text": "It rings. Everywhere." },
+    { "id": "class",    "text": "Even in the middle of class." },
+    { "id": "place",    "text": "Hush gives your phone a sense of place." },
+    { "id": "walkin",   "text": "Walk in, and it goes quiet on its own." },
+    { "id": "calls",    "text": "Calls still reach you, silently." },
+    { "id": "walkout",  "text": "Walk out, and your sound comes back, just as it was." },
+    { "id": "bus",      "text": "Dozing off on the bus?" },
+    { "id": "traffic",  "text": "Stuck in traffic? Hush goes by where you are, not the clock." },
+    { "id": "stop",     "text": "It wakes you before your stop." },
+    { "id": "end",      "text": "Hush. Your phone goes quiet where it should. Free for Android." }
+  ]
+}

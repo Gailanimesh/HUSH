@@ -6,6 +6,10 @@
 
 No ads, no account, no tracking. Android 8.0 or later.
 
+[![Watch the 38-second Hush video](docs/media/hush-explainer-poster.jpg)](https://gailanimesh.github.io/HUSH/#watch)
+
+*Watch the 38-second video: [on the website](https://gailanimesh.github.io/HUSH/#watch) or [download the MP4](https://gailanimesh.github.io/HUSH/media/hush-explainer.mp4).*
+
 ## What it does
 
 - **Quiet places.** Save a place such as a classroom, office, cinema or place of worship. After you have been there a few minutes, Hush switches your phone to vibrate, silent (Android turns on Do Not Disturb with it) or Do Not Disturb. When you leave, it restores your ringer and volume exactly as they were.

@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head><body><canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// Hush explainer. Every frame is a pure function of time t (seconds),
+// so render.mjs can step through it frame by frame.
+// ?vertical renders a 1080x1920 portrait cut for Shorts and Reels.
+const V = new URLSearchParams(location.search).has('vertical');
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, FPS = 30, DURATION = 38;
+const C = {
+  bg: '#15111B', bg2: '#1E1827', line: '#33293F', road: '#211A2A', ink: '#F1ECF7',
+  muted: '#B3A9C2', lilac: '#C9B8FF', lilacDeep: '#2C2242', brass: '#E6B565', person: '#6E6380'
+};
+const SANS = '"Segoe UI", system-ui, sans-serif';
+const SERIF = '"Palatino Linotype", Palatino, Georgia, serif';
+const c = document.getElementById('c'), g = c.getContext('2d');
+c.width = W; c.height = H;
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const eio = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+const eo = u => 1 - Math.pow(1 - u, 3);
+const win = (t, a, b, f = .3) => Math.min(prog(t, a, a + f), 1 - prog(t, b - f, b));
+function firstT(a, b, f) { for (let t = a; t <= b; t += 1 / 600) if (f(t)) return t; return null; }
+
+function along(pts, u) {
+  const L = []; let tot = 0;
+  for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]); L.push(d); tot += d; }
+  let s = clamp(u) * tot;
+  for (let i = 0; i < L.length; i++) {
+    if (s <= L[i] || i === L.length - 1) { const k = L[i] ? clamp(s / L[i]) : 0; return [lerp(pts[i][0], pts[i+1][0], k), lerp(pts[i][1], pts[i+1][1], k)]; }
+    s -= L[i];
+  }
+}
+
+// ---------- timeline ----------
+const T = {
+  ringA: [1.9, 3.4], zoom: [3.4, 5.0], walk: [5.0, 7.6], ringB: [7.9, 9.6],
+  rewind: [10.2, 11.0], circle: [11.0, 12.4], in: [12.6, 14.6], call: [15.4, 16.6], out: [17.2, 19.0],
+  mapEnd: 21.6, busEnd: 32.0
+};
+
+// ---------- the town ----------
+const ROAD_Y = V ? 900 : 640;
+const HOME = V ? { x: 300, y: 1130, w: 260, h: 160, label: 'Home' } : { x: 560, y: 830, w: 280, h: 160, label: 'Home' };
+const COLLEGE = V ? { x: 620, y: 620, w: 380, h: 230, label: 'College' } : { x: 1180, y: 380, w: 400, h: 240, label: 'College' };
+const DECOR = V ? [
+  { x: 210, y: 620, w: 200, h: 170, label: 'Library' },
+  { x: 800, y: 1130, w: 240, h: 160, label: 'Café' }
+] : [
+  { x: 560, y: 370, w: 260, h: 180, label: 'Library' },
+  { x: 1720, y: 830, w: 260, h: 160, label: 'Café' },
+  { x: 1720, y: 370, w: 240, h: 180, label: 'Office' }
+];
+const SPURS = V
+  ? [[300, ROAD_Y, 1050], [620, ROAD_Y, 735], [210, ROAD_Y, 705], [800, ROAD_Y, 1050]]
+  : [[560, ROAD_Y, 750], [1180, ROAD_Y, 500], [560, ROAD_Y, 460], [1720, ROAD_Y, 750], [1720, ROAD_Y, 460]];
+const ZONE = V ? { x: 620, y: 620, r: 250 } : { x: 1180, y: 380, r: 250 };
+const CAM = V ? { x: 540, y: 840, z: 1.1 } : { x: 1140, y: 530, z: 1.1 };
+const P_HOME = V ? [300, 1050] : [560, 750];
+const SEAT = V ? [620, 650] : [1180, 410];           // the phone's spot in class
+const OUTSIDE = V ? [440, ROAD_Y] : [960, ROAD_Y];   // where the replay starts
+const PATH_TO_CLASS = [P_HOME, [P_HOME[0], ROAD_Y], [SEAT[0], ROAD_Y], SEAT];
+const PATH_REWIND = [SEAT, [SEAT[0], ROAD_Y], OUTSIDE];
+const PATH_IN = [OUTSIDE, [SEAT[0], ROAD_Y], SEAT];
+const PATH_OUT = [SEAT, [SEAT[0], ROAD_Y], V ? [980, ROAD_Y] : [1520, ROAD_Y]];
+const PEOPLE = V
+  ? [[500, 560], [580, 548], [700, 556], [760, 640], [500, 670], [740, 700], [550, 712]]
+  : [[1060, 330], [1140, 318], [1250, 326], [1310, 410], [1060, 440], [1290, 462], [1110, 470]];
+
+function dotPos(t) {
+  if (t < T.walk[0]) return P_HOME;
+  if (t < T.walk[1]) return along(PATH_TO_CLASS, eio(prog(t, ...T.walk)));
+  if (t < T.rewind[0]) return SEAT;
+  if (t < T.rewind[1]) return along(PATH_REWIND, eio(prog(t, ...T.rewind)));
+  if (t < T.in[0]) return OUTSIDE;
+  if (t < T.in[1]) return along(PATH_IN, eio(prog(t, ...T.in)));
+  if (t < T.out[0]) return SEAT;
+  return along(PATH_OUT, eio(prog(t, ...T.out)));
+}
+const inZone = p => Math.hypot(p[0] - ZONE.x, p[1] - ZONE.y) < ZONE.r;
+function mode(t) {
+  if (t >= T.ringA[0] && t < T.ringA[1]) return 'ring';
+  if (t >= T.ringB[0] && t < T.ringB[1]) return 'ring';
+  if (t >= T.circle[1] && inZone(dotPos(t))) return (t >= T.call[0] && t < T.call[1]) ? 'call' : 'vibrate';
+  return 'on';
+}
+const CROSS_IN = firstT(T.in[0], T.in[1], t => inZone(dotPos(t)));
+const CROSS_OUT = firstT(T.out[0], T.out[1], t => !inZone(dotPos(t)));
+
+// ---------- the bus ride ----------
+const BUS_Y = V ? 900 : 600;
+const STOP = V ? { x: 760, y: BUS_Y, r: 210 } : { x: 1500, y: BUS_Y, r: 260 };
+const BUS_START = V ? -200 : -260, TRAFFIC_X = V ? 300 : 700;
+const CARS = V ? [460, 575] : [905, 1030];
+function busX(t) {
+  if (t < 22.0) return BUS_START;
+  if (t < 24.4) return lerp(BUS_START, TRAFFIC_X, eo(prog(t, 22.0, 24.4)));
+  if (t < 26.5) return TRAFFIC_X;
+  return lerp(TRAFFIC_X, STOP.x, eio(prog(t, 26.5, 29.9)));
+}
+const ALARM_T = firstT(26.5, 29.9, t => Math.abs(busX(t) - STOP.x) < STOP.r);
+
+// ---------- words and sounds ----------
+const CAPS = [
+  [0.4, 1.9, 'This is your phone.'],
+  [1.9, 3.7, 'It rings. Everywhere.'],
+  [5.2, 9.9, 'Even in the middle of class.'],
+  [10.2, 12.5, 'Hush gives your phone a sense of place.'],
+  [12.6, 15.2, 'Walk in, and it goes quiet on its own.'],
+  [15.2, 17.25, 'Calls still reach you, silently.'],
+  [17.3, 20.7, 'Walk out, and your sound comes back, just as it was.'],
+  [22.3, 24.4, 'Dozing off on the bus?'],
+  [24.5, ALARM_T - 0.05, 'Stuck in traffic? Hush goes by where you are, not the clock.'],
+  [ALARM_T, 31.5, 'It wakes you before your stop.']
+];
+// When each narration line starts (render.mjs mixes out/vo/<id>.wav here).
+const VO = [
+  { id: 'phone', t: 0.4 }, { id: 'rings', t: 2.1 }, { id: 'class', t: 6.3 },
+  { id: 'place', t: 10.3 }, { id: 'walkin', t: 12.6 }, { id: 'calls', t: 15.3 },
+  { id: 'walkout', t: 17.3 }, { id: 'bus', t: 22.4 }, { id: 'traffic', t: 24.6 },
+  { id: 'stop', t: ALARM_T + 0.1 }, { id: 'end', t: T.busEnd + 0.9 }
+];
+const SFX = [
+  { t: T.ringA[0], k: 'ring', d: T.ringA[1] - T.ringA[0] },
+  { t: T.ringB[0], k: 'ring', d: T.ringB[1] - T.ringB[0] },
+  { t: CROSS_IN, k: 'buzz', d: 0.6 },
+  { t: T.call[0], k: 'buzz', d: T.call[1] - T.call[0] },
+  { t: CROSS_OUT, k: 'chime', d: 1.6 },
+  { t: 21.8, k: 'bus', d: 9.8 },
+  { t: ALARM_T, k: 'alarm', d: 2.4 },
+  { t: T.busEnd + 0.5, k: 'end', d: 5 }
+];
+
+// ---------- drawing helpers ----------
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function block(b) {
+  rr(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h, 22);
+  g.fillStyle = C.bg2; g.fill(); g.lineWidth = 2; g.strokeStyle = C.line; g.stroke();
+  g.font = `500 28px ${SANS}`; g.fillStyle = C.muted; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText(b.label, b.x - b.w / 2 + 22, b.y - b.h / 2 + 42);
+}
+function chip(x, y, text, fg, bg, a, scale = 1) {
+  if (a <= 0) return;
+  g.save(); g.globalAlpha *= a; g.translate(x, y); g.scale(scale, scale);
+  g.font = `600 28px ${SANS}`;
+  const w = g.measureText(text).width + 44;
+  rr(-w / 2, -26, w, 52, 26); g.fillStyle = bg; g.fill();
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 0, 1);
+  g.restore();
+}
+function ripples(x, y, t, color, n, speed, r0, r1, alpha, width) {
+  for (let k = 0; k < n; k++) {
+    const ph = ((t * speed) + k / n) % 1;
+    g.beginPath(); g.arc(x, y, lerp(r0, r1, ph), 0, Math.PI * 2);
+    g.strokeStyle = color; g.globalAlpha = (1 - ph) * alpha; g.lineWidth = width; g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+function brackets(x, y, t, color, strong) {
+  const off = strong ? Math.sin(t * 60) * 5 : 0;
+  g.lineCap = 'round'; g.strokeStyle = color;
+  const sets = strong ? [[34, 1], [50, .5]] : [[34, .55]];
+  for (const [r, a] of sets) {
+    g.globalAlpha = a; g.lineWidth = 5;
+    g.beginPath(); g.arc(x + off, y, r, -0.6, 0.6); g.stroke();
+    g.beginPath(); g.arc(x - off, y, r, Math.PI - 0.6, Math.PI + 0.6); g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+function phone(x, y, t, m, color = C.lilac) {
+  if (m === 'ring') x += Math.sin(t * 80) * 4;
+  if (m === 'call') x += Math.sin(t * 110) * 3;
+  if (m === 'on') ripples(x, y, t, color, 2, 0.45, 22, 80, 0.28, 3);
+  if (m === 'ring') ripples(x, y, t, color, 3, 1.6, 22, 160, 0.75, 5);
+  if (m === 'vibrate') brackets(x, y, t, color, false);
+  if (m === 'call') brackets(x, y, t, color, true);
+  const gr = g.createRadialGradient(x, y, 0, x, y, 46);
+  gr.addColorStop(0, color + '66'); gr.addColorStop(1, color + '00');
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, 46, 0, Math.PI * 2); g.fill();
+  g.fillStyle = color; g.beginPath(); g.arc(x, y, 16, 0, Math.PI * 2); g.fill();
+}
+function logo(x, y, s, a = 1, arcs = 1) { // the Hush mark, centred on its dot
+  g.save(); g.translate(x, y); g.scale(s, s); g.globalAlpha *= a; g.lineCap = 'round';
+  g.fillStyle = C.lilac; g.beginPath(); g.arc(0, 0, 7, 0, Math.PI * 2); g.fill();
+  const d = 50 * Math.PI / 180;
+  g.lineWidth = 6; g.strokeStyle = C.lilac;
+  g.globalAlpha = a * clamp(arcs * 2); g.beginPath(); g.arc(0, 0, 16, -d, d); g.stroke();
+  g.globalAlpha = a * .5 * clamp(arcs * 2 - 1); g.beginPath(); g.arc(0, 0, 28, -d, d); g.stroke();
+  g.restore();
+}
+
+// ---------- scene 1: the town ----------
+function drawMap(t) {
+  const ze = eio(prog(t, ...T.zoom));
+  const zoom = lerp(2.6, CAM.z, ze), cx = lerp(P_HOME[0], CAM.x, ze), cy = lerp(P_HOME[1], CAM.y, ze);
+  g.save(); g.translate(W / 2, H / 2); g.scale(zoom, zoom); g.translate(-cx, -cy);
+
+  const mapA = prog(t, 3.4, 4.6);
+  g.globalAlpha = mapA;
+  g.lineCap = 'round'; g.strokeStyle = C.road;
+  g.lineWidth = 40;
+  for (const [x, y1, y2] of SPURS) {
+    g.beginPath(); g.moveTo(x, y1); g.lineTo(x, y2); g.stroke();
+  }
+  g.lineWidth = 72; g.beginPath(); g.moveTo(-700, ROAD_Y); g.lineTo(2600, ROAD_Y); g.stroke();
+  g.setLineDash([28, 30]); g.lineWidth = 4; g.strokeStyle = C.line;
+  g.beginPath(); g.moveTo(-700, ROAD_Y); g.lineTo(2600, ROAD_Y); g.stroke(); g.setLineDash([]);
+  [HOME, COLLEGE, ...DECOR].forEach(block);
+  g.globalAlpha = 1;
+
+  // quiet place circle
+  if (t >= T.circle[0]) {
+    const u = eo(prog(t, ...T.circle));
+    const inside = t >= T.circle[1] && inZone(dotPos(t));
+    g.fillStyle = C.lilac; g.globalAlpha = (inside ? 0.11 : 0.06) * u;
+    g.beginPath(); g.arc(ZONE.x, ZONE.y, ZONE.r, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 0.9; g.strokeStyle = C.lilac; g.lineWidth = 4; g.setLineDash([16, 14]);
+    g.beginPath(); g.arc(ZONE.x, ZONE.y, ZONE.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * u); g.stroke();
+    g.setLineDash([]); g.globalAlpha = 1;
+    chip(ZONE.x, ZONE.y - ZONE.r, 'Quiet place  ·  Vibrate', C.bg, C.lilac, prog(t, 11.9, 12.4), lerp(.8, 1, eo(prog(t, 11.9, 12.4))));
+  }
+
+  // classmates, who turn around when the phone rings
+  for (let i = 0; i < PEOPLE.length; i++) {
+    const [px, py] = PEOPLE[i];
+    g.globalAlpha = mapA; g.fillStyle = C.person;
+    g.beginPath(); g.arc(px, py, 11, 0, Math.PI * 2); g.fill();
+    const s = 7.95 + i * 0.13;
+    const pop = eo(prog(t, s, s + 0.25)) * (1 - prog(t, 9.7, 10.0));
+    if (pop > 0) {
+      g.globalAlpha = pop; g.fillStyle = C.brass; g.font = `800 ${Math.round(34 * lerp(.6, 1, pop))}px ${SANS}`;
+      g.textAlign = 'center'; g.fillText('!', px, py - 22);
+    }
+    g.globalAlpha = 1;
+  }
+
+  // rewind trail
+  if (t >= T.rewind[0] && t < T.rewind[1] + 0.2) {
+    for (let k = 1; k <= 6; k++) {
+      const p = dotPos(Math.max(T.rewind[0], t - k * 0.04));
+      g.globalAlpha = 0.25 * (1 - k / 7); g.fillStyle = C.lilac;
+      g.beginPath(); g.arc(p[0], p[1], 16, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+
+  const p = dotPos(t);
+  phone(p[0], p[1], t, mode(t));
+  const inA = CROSS_IN != null ? win(t, CROSS_IN, CROSS_IN + 2.0, .25) : 0;
+  chip(p[0], p[1] - 72, 'Vibrate', C.bg, C.lilac, inA, lerp(.8, 1, inA));
+  const outA = CROSS_OUT != null ? win(t, CROSS_OUT, CROSS_OUT + 2.2, .25) : 0;
+  chip(p[0], p[1] - 72, 'Sound back on', C.bg, C.ink, outA, lerp(.8, 1, outA));
+  g.restore();
+
+  if (t >= T.rewind[0] && t < T.rewind[1] + 0.3) { // ◀◀ badge
+    const a = win(t, T.rewind[0], T.rewind[1] + 0.3, .15);
+    g.globalAlpha = a; g.fillStyle = C.muted;
+    for (const ox of [0, 34]) { const bx0 = W - 90, by0 = V ? 190 : 70; g.beginPath(); g.moveTo(bx0 - ox, by0); g.lineTo(bx0 - ox, by0 + 40); g.lineTo(bx0 - 30 - ox, by0 + 20); g.fill(); }
+    g.globalAlpha = 1;
+  }
+}
+
+// ---------- scene 2: the bus ----------
+function drawBus(t) {
+  g.lineCap = 'round';
+  g.strokeStyle = C.road; g.lineWidth = 140; g.beginPath(); g.moveTo(-200, BUS_Y); g.lineTo(2200, BUS_Y); g.stroke();
+  g.setLineDash([28, 30]); g.lineWidth = 4; g.strokeStyle = C.line;
+  g.beginPath(); g.moveTo(-200, BUS_Y); g.lineTo(2200, BUS_Y); g.stroke(); g.setLineDash([]);
+
+  // your stop
+  g.fillStyle = C.brass; g.globalAlpha = 0.07; g.beginPath(); g.arc(STOP.x, STOP.y, STOP.r, 0, Math.PI * 2); g.fill();
+  g.globalAlpha = 0.9; g.strokeStyle = C.brass; g.lineWidth = 4; g.setLineDash([16, 14]);
+  g.beginPath(); g.arc(STOP.x, STOP.y, STOP.r, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  const poleX = STOP.x + 140;
+  g.strokeStyle = C.muted; g.lineWidth = 6; g.beginPath(); g.moveTo(poleX, BUS_Y + 76); g.lineTo(poleX, BUS_Y + 160); g.stroke();
+  rr(poleX - 34, BUS_Y + 48, 68, 40, 10); g.fillStyle = C.brass; g.fill();
+  g.fillStyle = C.bg; g.font = `800 22px ${SANS}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('BUS', poleX, BUS_Y + 69);
+  g.textBaseline = 'alphabetic';
+  chip(STOP.x, STOP.y - STOP.r, 'Your stop', C.bg, C.brass, prog(t, 22.2, 22.7));
+
+  // traffic ahead
+  for (const [cx0, col] of [[CARS[0], '#3B3049'], [CARS[1], '#33293F']]) {
+    const x = t < 26.5 ? cx0 : cx0 + Math.pow(t - 26.5, 2) * 260;
+    rr(x - 48, BUS_Y - 28, 96, 56, 14); g.fillStyle = col; g.fill();
+  }
+
+  // the bus
+  const bx = busX(t);
+  rr(bx - 130, BUS_Y - 52, 260, 104, 24); g.fillStyle = C.lilacDeep; g.fill();
+  g.lineWidth = 3; g.strokeStyle = C.lilac; g.stroke();
+  g.fillStyle = C.bg;
+  for (let i = 0; i < 4; i++) { rr(bx - 112 + i * 58, BUS_Y - 38, 44, 32, 8); g.fill(); }
+  for (const wx of [-78, 78]) { g.beginPath(); g.arc(bx + wx, BUS_Y + 54, 17, 0, Math.PI * 2); g.fillStyle = '#0D0A12'; g.fill(); g.strokeStyle = C.line; g.lineWidth = 3; g.stroke(); }
+
+  const alarm = t >= ALARM_T && t < ALARM_T + 2.6;
+  const px = bx, py = BUS_Y + 18;
+  // asleep: z z z
+  if (t > 22.4 && t < ALARM_T) {
+    for (let k = 0; k < 3; k++) {
+      const ph = ((t - 22.4) / 1.5 + k / 3) % 1;
+      g.globalAlpha = Math.sin(ph * Math.PI) * 0.9; g.fillStyle = C.muted;
+      g.font = `600 ${Math.round(24 + ph * 16)}px ${SANS}`; g.textAlign = 'center';
+      g.fillText('z', px + 40 + ph * 50, py - 70 - ph * 90);
+    }
+    g.globalAlpha = 1;
+  }
+  if (alarm) ripples(px, py, t, C.brass, 3, 1.8, 22, 190, 0.85, 6);
+  const shake = alarm ? Math.sin(t * 80) * 4 : 0;
+  const gr = g.createRadialGradient(px + shake, py, 0, px + shake, py, 46);
+  const col = alarm ? C.brass : C.lilac;
+  gr.addColorStop(0, col + '66'); gr.addColorStop(1, col + '00');
+  g.fillStyle = gr; g.beginPath(); g.arc(px + shake, py, 46, 0, Math.PI * 2); g.fill();
+  g.fillStyle = col; g.beginPath(); g.arc(px + shake, py, 16, 0, Math.PI * 2); g.fill();
+  const ca = win(t, ALARM_T, 31.6, .25);
+  chip(px, BUS_Y - 120, 'Your stop is coming up', C.bg, C.brass, ca, lerp(.8, 1, ca));
+}
+
+// ---------- scene 3: end card ----------
+function drawEnd(t) {
+  const s = T.busEnd, oy = V ? 420 : 0;
+  const up = (a) => eo(prog(t, s + a, s + a + 0.7));
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  let u = up(0.3);
+  g.globalAlpha = u;
+  rr(W / 2 - 84, oy + 230 - 84 + (1 - u) * 20, 168, 168, 44); g.fillStyle = C.bg2; g.fill(); g.lineWidth = 2; g.strokeStyle = C.line; g.stroke();
+  logo(W / 2 - 20, oy + 230 + (1 - u) * 20, 3.1, 1, prog(t, s + 0.6, s + 1.6));
+  u = up(0.9); g.globalAlpha = u; g.fillStyle = C.ink; g.font = `400 128px ${SERIF}`;
+  g.fillText('Hush', W / 2, oy + 470 + (1 - u) * 20);
+  u = up(1.4); g.globalAlpha = u;
+  const y = oy + 570 + (1 - u) * 20;
+  const a = 'Your phone goes ', b = 'quiet', c2 = ' where it should.';
+  g.font = `italic 400 54px ${SERIF}`; const wb = g.measureText(b).width;
+  g.font = `400 54px ${SERIF}`; const wa = g.measureText(a).width, wc = g.measureText(c2).width;
+  const twoLines = V || wa + wb + wc > W - 140;   // portrait: break after "quiet"
+  let x = W / 2 - (twoLines ? wa + wb : wa + wb + wc) / 2; g.textAlign = 'left';
+  g.fillStyle = C.ink; g.fillText(a, x, y); x += wa;
+  g.font = `italic 400 54px ${SERIF}`; g.fillStyle = C.lilac; g.fillText(b, x, y); x += wb;
+  g.font = `400 54px ${SERIF}`; g.fillStyle = C.ink;
+  if (twoLines) { g.textAlign = 'center'; g.fillText(c2.trim(), W / 2, y + 70); } else g.fillText(c2, x, y);
+  g.textAlign = 'center';
+  const ly = twoLines ? 70 : 0;
+  u = up(2.0); g.globalAlpha = u; g.fillStyle = C.muted; g.font = `500 36px ${SANS}`;
+  g.fillText('Free for Android  ·  No ads  ·  No account', W / 2, oy + ly + 700 + (1 - u) * 20);
+  u = up(2.4); g.globalAlpha = u; g.fillStyle = C.brass; g.font = `600 42px ${SANS}`;
+  g.fillText('gailanimesh.github.io/HUSH', W / 2, oy + ly + 790 + (1 - u) * 20);
+  g.globalAlpha = 1;
+}
+
+function wrap(text, max) {
+  const out = []; let line = '';
+  for (const w of text.split(' ')) {
+    const tryLine = line ? line + ' ' + w : w;
+    if (g.measureText(tryLine).width > max && line) { out.push(line); line = w; } else line = tryLine;
+  }
+  const lines = [...out, line];
+  if (lines.length !== 2) return lines;
+  // balance two lines so no single word is left hanging
+  const words = text.split(' '); let best = lines, bestW = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+    const w = Math.max(g.measureText(a).width, g.measureText(b).width);
+    if (w <= max && w < bestW) { best = [a, b]; bestW = w; }
+  }
+  return best;
+}
+
+// ---------- frame ----------
+function renderFrame(t) {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
+  let black = 0;
+  if (t < T.mapEnd) { drawMap(t); black = prog(t, T.mapEnd - 0.8, T.mapEnd); }
+  else if (t < T.busEnd) { drawBus(t); black = Math.max(1 - prog(t, T.mapEnd, T.mapEnd + 0.6), prog(t, T.busEnd - 0.6, T.busEnd)); }
+  else { drawEnd(t); black = 1 - prog(t, T.busEnd, T.busEnd + 0.5); }
+
+  // brand mark in the corner while the story plays
+  const ba = Math.min(prog(t, 3.6, 4.4), 1 - prog(t, T.busEnd - 0.6, T.busEnd));
+  if (ba > 0) {
+    const by = V ? 200 : 78;
+    logo(78, by, 1.5, ba * .8);
+    g.globalAlpha = ba * .8; g.fillStyle = C.ink; g.font = `400 36px ${SERIF}`; g.textAlign = 'left'; g.fillText('Hush', 130, by + 13); g.globalAlpha = 1;
+  }
+
+  // captions on a soft band. Portrait keeps them above the Shorts/Reels overlay.
+  const capY = V ? 1520 : H - 92, capSize = V ? 58 : 54;
+  if (t < T.busEnd) {
+    const top = V ? 1240 : H - 270, bot = V ? 1720 : H;
+    const gr = g.createLinearGradient(0, top, 0, bot);
+    gr.addColorStop(0, 'rgba(12,9,16,0)'); gr.addColorStop(V ? .45 : 1, 'rgba(12,9,16,.88)'); gr.addColorStop(1, V ? 'rgba(12,9,16,0)' : 'rgba(12,9,16,.88)');
+    g.fillStyle = gr; g.fillRect(0, top, W, bot - top);
+  }
+  for (const [a, b, s] of CAPS) {
+    const v = win(t, a, b, .3); if (v <= 0) continue;
+    g.save(); g.globalAlpha = v; g.font = `600 ${capSize}px ${SANS}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    g.fillStyle = C.ink; g.shadowColor = 'rgba(0,0,0,.7)'; g.shadowBlur = 18;
+    const lines = wrap(s, W - 180);
+    lines.forEach((ln, i) => g.fillText(ln, W / 2, capY - (lines.length - 1 - i) * capSize * 1.22 + (1 - v) * 12));
+    g.restore();
+  }
+  if (black > 0) { g.fillStyle = `rgba(0,0,0,${black})`; g.fillRect(0, 0, W, H); }
+}
+
+document.fonts.ready.then(() => { renderFrame(0); window.READY = true; });
+</script></body></html>

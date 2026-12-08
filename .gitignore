@@ -10,3 +10,10 @@ SilentZone/keystore.properties
 *.jks
 *.keystore
 SilentZone/build-check.ps1
+
+# Rendered promo video
+promo/out/
+
+# Voice engine and model (re-download with promo/README steps)
+promo/.venv/
+promo/models/
