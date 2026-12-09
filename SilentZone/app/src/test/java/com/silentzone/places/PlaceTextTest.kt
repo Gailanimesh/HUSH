@@ -58,4 +58,58 @@ class PlaceTextTest {
         // Names made only of dropped words never match.
         assertFalse(PlaceText.sameVenue(place("The", lat), place("The Pvt Ltd", lat)))
     }
+
+    // Real records from Kodakara, Kerala, where each school is mapped twice.
+    private fun kodakara(name: String, lat: Double, lng: Double) =
+        Place(id = name, name = name, category = null, typeLabel = "School", area = null, latitude = lat, longitude = lng)
+
+    @Test
+    fun anAbbreviatedNameIsTheSameSchool() {
+        assertTrue(
+            PlaceText.looselySameVenue(
+                kodakara("GHSS KODAKARA", 10.37308, 76.30709),
+                kodakara("Govt. Higher Secondary School Kodakara", 10.37276, 76.30698)
+            )
+        )
+        assertTrue(
+            PlaceText.looselySameVenue(
+                kodakara("Govt. National Boys High School, Kodakara", 10.37382, 76.30728),
+                kodakara("GNBHS KODAKARA", 10.37392, 76.30763)
+            )
+        )
+    }
+
+    @Test
+    fun mostOfAShortNameInALongOneIsTheSameSchool() {
+        assertTrue(
+            PlaceText.looselySameVenue(
+                kodakara("St Donbosco Girls Kodakara", 10.37243, 76.30413),
+                kodakara("St Donbosco Girls High School", 10.37246, 76.30405)
+            )
+        )
+    }
+
+    @Test
+    fun neighbouringSchoolsWithOnlyTheTownInCommonStayApart() {
+        // Two metres apart, but a lower primary school and a high school.
+        assertFalse(
+            PlaceText.looselySameVenue(
+                kodakara("GLPS KODAKARA", 10.37220, 76.30706),
+                kodakara("Kodakara Govt.HS School", 10.37221, 76.30709)
+            )
+        )
+        assertFalse(
+            PlaceText.looselySameVenue(
+                kodakara("GHSS KODAKARA", 10.37308, 76.30709),
+                kodakara("GNBHS KODAKARA", 10.37392, 76.30763)
+            )
+        )
+        // The same abbreviation far apart is another school.
+        assertFalse(
+            PlaceText.looselySameVenue(
+                kodakara("GHSS KODAKARA", 10.37308, 76.30709),
+                kodakara("Govt. Higher Secondary School Kodakara", 10.38308, 76.30709)
+            )
+        )
+    }
 }

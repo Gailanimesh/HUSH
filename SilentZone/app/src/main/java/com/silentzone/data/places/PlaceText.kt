@@ -12,6 +12,7 @@ object PlaceText {
 
     /** Records closer than this with similar names are one venue. */
     internal const val SAME_VENUE_METERS = 25.0
+    private const val LOOSE_VENUE_METERS = 60.0
     private const val MIN_NAME_SIMILARITY = 0.6
     private const val EARTH_RADIUS_METERS = 6_371_008.8
 
@@ -78,6 +79,32 @@ object PlaceText {
         }
         return similarNames(nameTokens(a.primary), nameTokens(b.primary)) &&
             metersBetween(aLat, aLng, bLat, bLng) < SAME_VENUE_METERS
+    }
+
+    /**
+     * True for two records of one venue named differently, under [LOOSE_VENUE_METERS] apart: one
+     * name abbreviates the other ("GHSS Kodakara" / "Govt. Higher Secondary School Kodakara"), or
+     * they share at least two words and most of the shorter name ("St Donbosco Girls Kodakara" /
+     * "St Donbosco Girls High School"). For Nearby, where a school is often mapped twice.
+     */
+    fun looselySameVenue(a: Place, b: Place): Boolean {
+        if (metersBetween(a.latitude, a.longitude, b.latitude, b.longitude) >= LOOSE_VENUE_METERS) return false
+        val aWords = nameWords(a.name)
+        val bWords = nameWords(b.name)
+        if (aWords.isEmpty() || bWords.isEmpty()) return false
+        val (short, long) = if (aWords.size <= bWords.size) aWords to bWords else bWords to aWords
+        if (abbreviates(short, long) || abbreviates(long, short)) return true
+        val shared = short.toSet().count { it in long.toSet() }
+        return shared >= 2 && shared.toDouble() / short.toSet().size >= MIN_NAME_SIMILARITY
+    }
+
+    /** One word of [short] is the initials of a run of [long]'s words, and its other words are all in [long]. */
+    private fun abbreviates(short: List<String>, long: List<String>): Boolean {
+        val initials = long.joinToString("") { it.take(1) }
+        return short.any { word ->
+            word.length >= 3 && word.all { it.isLetter() } && word !in long && initials.contains(word) &&
+                short.all { it == word || it in long }
+        }
     }
 
     /** The words of a name for comparison: lower-cased, `&` read as "and", punctuation and filler words gone. */

@@ -198,7 +198,7 @@ private fun PickerContent(
                 }
                 CentrePin(accent)
 
-                if (satellite && state.suggestions.isEmpty()) {
+                if (satellite && state.suggestions.isEmpty() && state.searchStatus == SearchStatus.Idle) {
                     // Sits at the top centre, where the suggestion list goes, so it gives way to the
                     // list; the attribution and logo are at the bottom start.
                     SatelliteNote(Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
@@ -235,6 +235,10 @@ private fun PickerContent(
                             }
                         }
                     )
+                }
+
+                if (state.suggestions.isEmpty() && state.searchStatus != SearchStatus.Idle) {
+                    SearchNote(state.searchStatus, Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp))
                 }
 
                 if (state.suggestions.isNotEmpty()) {
@@ -396,6 +400,36 @@ private fun BoxScope.CentrePin(accent: Color) {
 }
 
 /** Small rounded note, in the style of [MapButton], explaining the satellite zoom limit. */
+/** Says what the search is doing while it has no suggestions to show. */
+@Composable
+private fun SearchNote(status: SearchStatus, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 4.dp,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (status == SearchStatus.Searching) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                when (status) {
+                    SearchStatus.Searching -> "Searching…"
+                    SearchStatus.NoResults -> "No places found. Try another name, or move the map to the spot."
+                    else -> "Search isn't answering right now. Move the map to the spot, or try again in a minute."
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun SatelliteNote(modifier: Modifier = Modifier) {
     Surface(

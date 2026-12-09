@@ -22,12 +22,15 @@ class PlacesProvidersTest {
         ): HttpResponse = error("unused")
     }
 
-    /** Records every URL and fails it, so no response body is ever parsed (org.json is a stub here). */
+    /**
+     * Records every URL and fails it as offline, so no response body is ever parsed (org.json is a
+     * stub here) and no backoff clock is read (SystemClock is a stub too).
+     */
     private class Recorder : HttpClient {
         val urls = mutableListOf<String>()
         override suspend fun get(url: String, headers: Map<String, String>): HttpResponse {
             urls += url
-            throw PlacesException(PlacesException.Kind.UNAVAILABLE)
+            throw PlacesException(PlacesException.Kind.OFFLINE)
         }
         override suspend fun postForm(
             url: String,
@@ -35,7 +38,7 @@ class PlacesProvidersTest {
             headers: Map<String, String>
         ): HttpResponse {
             urls += url
-            throw PlacesException(PlacesException.Kind.UNAVAILABLE)
+            throw PlacesException(PlacesException.Kind.OFFLINE)
         }
     }
 

@@ -93,14 +93,21 @@ object PhoneMakerSettings {
         }
         // Clearing recent apps on these phones force-stops everything that isn't locked there.
         val lock = "Lock Hush in recent apps: open recent apps, pull the Hush card down (or tap its menu) and tap Lock."
-        return when (maker) {
+        val guide = when (maker) {
             PhoneMaker.COLOROS -> Guide(title, "$why\n\n1. In App info, open Battery usage and turn on Allow background activity and Allow auto-launch. On older versions, auto-launch is under Settings → App management.\n2. $lock\n\n$brand closes Hush when you change these switches, so open it again afterwards.", "Open App info")
             PhoneMaker.XIAOMI -> Guide(title, "$why\n\n1. In App info, turn on Autostart, then open Battery saver and choose No restrictions.\n2. Lock Hush in recent apps: open recent apps, long-press the Hush card and tap the lock.", "Open App info")
             PhoneMaker.VIVO -> Guide(title, "$why\n\n1. Turn on Autostart for Hush, and in App info → Battery allow high background power use.\n2. Lock Hush in recent apps: open recent apps and pull the Hush card down.", "Open settings")
             PhoneMaker.HUAWEI -> Guide(title, "$why\n\n1. In App launch, set Hush to Manage manually and keep all three switches on.\n2. Lock Hush in recent apps: open recent apps and pull the Hush card down.", "Open settings")
             PhoneMaker.SAMSUNG -> Guide(title, "$why In App info → Battery choose Unrestricted, and keep Hush out of Sleeping and Deep sleeping apps.", "Open App info")
         }
+        return guide.copy(body = guide.body + PARAGRAPH + POWER_SAVER_NOTE)
     }
+
+    /** Battery saver closes background apps on most of these phones, whatever else is allowed. */
+    private const val PARAGRAPH = "\n\n"
+
+    const val POWER_SAVER_NOTE =
+        "Battery saver closes Hush too. If yours turns on by itself at a low charge, Hush stops then until you open it."
 
     /** Opens the maker's auto-start screen where one is reachable, else Hush's App info. */
     fun open(context: Context, maker: PhoneMaker) {

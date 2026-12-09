@@ -15,7 +15,11 @@ object PlaceCategories {
             "[\"office\"]",
             "[\"amenity\"~\"^(coworking_space|conference_centre)$\"]"
         ),
-        CategoryRule.CATEGORY_COLLEGE to listOf("[\"amenity\"~\"^(college|university|school)$\"]"),
+        CategoryRule.CATEGORY_COLLEGE to listOf(
+            "[\"amenity\"~\"^(college|university|school)$\"]",
+            // Schools and tuition centres are often mapped as an "office" point beside the school itself.
+            "[\"office\"=\"educational_institution\"]"
+        ),
         CategoryRule.CATEGORY_HEALTHCARE to listOf("[\"amenity\"~\"^(hospital|clinic|doctors)$\"]"),
         CategoryRule.CATEGORY_CAFE to listOf("[\"amenity\"=\"cafe\"]")
     )
@@ -26,7 +30,7 @@ object PlaceCategories {
         CategoryRule.CATEGORY_THEATER to listOf("amenity:cinema", "amenity:theatre"),
         CategoryRule.CATEGORY_LIBRARY to listOf("amenity:library"),
         CategoryRule.CATEGORY_OFFICE to listOf("office", "amenity:coworking_space", "amenity:conference_centre"),
-        CategoryRule.CATEGORY_COLLEGE to listOf("amenity:college", "amenity:university", "amenity:school"),
+        CategoryRule.CATEGORY_COLLEGE to listOf("amenity:college", "amenity:university", "amenity:school", "office:educational_institution"),
         CategoryRule.CATEGORY_HEALTHCARE to listOf("amenity:hospital", "amenity:clinic", "amenity:doctors"),
         CategoryRule.CATEGORY_CAFE to listOf("amenity:cafe")
     )
@@ -100,6 +104,8 @@ object PlaceCategories {
             amenity == "library" -> Match(CategoryRule.CATEGORY_LIBRARY, "Library")
             amenity == "coworking_space" -> Match(CategoryRule.CATEGORY_OFFICE, "Coworking space")
             amenity == "conference_centre" -> Match(CategoryRule.CATEGORY_OFFICE, "Conference centre")
+            // A school or tuition centre, not an office.
+            tags["office"] == "educational_institution" -> Match(CategoryRule.CATEGORY_COLLEGE, "School or institute")
             tags.containsKey("office") -> Match(CategoryRule.CATEGORY_OFFICE, "Office")
             amenity == "college" -> Match(CategoryRule.CATEGORY_COLLEGE, "College")
             amenity == "university" -> Match(CategoryRule.CATEGORY_COLLEGE, "University")

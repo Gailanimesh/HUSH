@@ -28,7 +28,9 @@ class PlacesRepository(
     private val primary: PlacesProvider,
     private val fallback: PlacesProvider?,
     private val isHidden: (Place) -> Boolean = { false },
-    private val mergeDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val mergeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** The phone's own geocoder: searched alongside the others, and names a pin when they fail. */
+    private val phoneSearch: PlacesProvider? = null
 ) {
     val usingOla: Boolean get() = primary.id == "ola"
 
@@ -72,35 +74,33 @@ class PlacesRepository(
     }.flowOn(mergeDispatcher)
 
     /**
-     * Under Ola, both providers are asked at once and their answers merged (Ola's autocomplete
-     * misses landmarks Photon finds). Ola answers in well under a second and Photon takes several,
-     * so whichever answers first is shown at once, then the merged list when the other answers.
-     * Either one failing still leaves the other's answers; when both fail, Ola's failure is thrown.
+     * Every search source is asked at once and their answers merged: Ola (with a key), Photon
+     * and the phone's geocoder. Each misses places the others find, and any of them can be down,
+     * so the list shows as soon as one answers and grows as the others do. A venue found twice
+     * keeps the copy of the earlier source in that order. When every source fails, the first
+     * source's failure is thrown.
      *
      * [near] biases each provider's search; [rankFrom] is the point the merged list is sorted
      * from. Without one (nothing chosen or located yet) the list keeps the providers' order.
      */
     fun suggestions(query: String, near: GeoPoint?, rankFrom: GeoPoint? = near): Flow<List<Suggestion>> {
-        val backup = fallback
-        if (!usingOla || backup == null) return flow { emit(withFallback { it.suggest(query, near) }) }
+        val sources = listOfNotNull(primary, fallback?.takeIf { usingOla }, phoneSearch)
+        if (sources.size == 1) return flow { emit(withFallback { it.suggest(query, near) }) }
         return channelFlow {
-            val primaryCall = async { attempt { primary.suggest(query, near) } }
-            val backupCall = async { attempt { backup.suggest(query, near) } }
-            val primaryFirst = select<Boolean> {
-                primaryCall.onAwait { true }
-                backupCall.onAwait { false }
+            val calls = sources.map { source -> async { attempt { source.suggest(query, near) } } }
+            val answered = arrayOfNulls<Result<List<Suggestion>>>(calls.size)
+            repeat(calls.size) {
+                val (index, result) = select<Pair<Int, Result<List<Suggestion>>>> {
+                    calls.forEachIndexed { i, call ->
+                        if (answered[i] == null) call.onAwait { i to it }
+                    }
+                }
+                answered[index] = result
+                if (result.isSuccess) {
+                    send(mergeSuggestions(answered.flatMap { it?.getOrNull().orEmpty() }, rankFrom))
+                }
             }
-            val first = (if (primaryFirst) primaryCall else backupCall).await()
-            first.onSuccess { send(mergeSuggestions(it, rankFrom)) }
-            val second = (if (primaryFirst) backupCall else primaryCall).await()
-            when {
-                // Ola's list goes first so its copy of a venue both found is the one kept.
-                first.isSuccess && second.isSuccess ->
-                    send(mergeSuggestions(primaryCall.await().getOrThrow() + backupCall.await().getOrThrow(), rankFrom))
-                second.isSuccess -> send(mergeSuggestions(second.getOrThrow(), rankFrom))
-                first.isFailure -> throw primaryCall.await().exceptionOrNull()!!
-                // The first side answered and the second failed: its list stands.
-            }
+            if (answered.none { it!!.isSuccess }) throw answered[0]!!.exceptionOrNull()!!
         }
     }
 
@@ -108,9 +108,25 @@ class PlacesRepository(
     suspend fun suggest(query: String, near: GeoPoint?, rankFrom: GeoPoint? = near): List<Suggestion> =
         suggestions(query, near, rankFrom).last()
 
-    suspend fun resolve(s: Suggestion): Place? = withFallback { it.resolve(s) }
+    suspend fun resolve(s: Suggestion): Place? {
+        val phone = phoneSearch
+        if (phone != null && s.id.startsWith(GeocoderPlacesProvider.PREFIX)) return phone.resolve(s)
+        return withFallback { it.resolve(s) }
+    }
 
-    suspend fun placeAt(point: GeoPoint): Place? = withFallback { it.placeAt(point) }
+    /** The place under a pin; the phone's geocoder names it when the map providers cannot. */
+    suspend fun placeAt(point: GeoPoint): Place? {
+        val phone = phoneSearch ?: return withFallback { it.placeAt(point) }
+        val found = try {
+            withFallback { it.placeAt(point) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PlacesException) {
+            if (e.kind == PlacesException.Kind.OFFLINE) throw e
+            return phone.placeAt(point)
+        }
+        return found ?: attempt { phone.placeAt(point) }.getOrNull()
+    }
 
     private suspend fun <T> withFallback(gate: Semaphore? = null, call: suspend (PlacesProvider) -> T): T {
         try {
@@ -199,7 +215,8 @@ class PlacesRepository(
             ) {
                 return true
             }
-            return PlaceText.sameVenue(a.place, a.nameTokens, b.place, b.nameTokens)
+            return PlaceText.sameVenue(a.place, a.nameTokens, b.place, b.nameTokens) ||
+                PlaceText.looselySameVenue(a.place, b.place)
         }
     }
 
@@ -212,7 +229,8 @@ class PlacesRepository(
     companion object {
         private const val MAX_RESULTS = 60
         private const val MAX_SUGGESTIONS = 8
-        private const val DEDUPE_METERS = 40f
+        // A campus is often mapped twice, as a point and as its outline, up to ~110 m apart.
+        private const val DEDUPE_METERS = 150f
         private val USER_AGENT = "Hush/${BuildConfig.VERSION_NAME} (Android; +${BuildConfig.CONTACT_URL})"
 
         fun create(context: Context): PlacesRepository {
@@ -229,7 +247,8 @@ class PlacesRepository(
             return PlacesRepository(
                 primary = primary,
                 fallback = fallback,
-                isHidden = { DeletedPlacesStore.isPlaceDeleted(appContext, it.name, it.latitude, it.longitude) }
+                isHidden = { DeletedPlacesStore.isPlaceDeleted(appContext, it.name, it.latitude, it.longitude) },
+                phoneSearch = GeocoderPlacesProvider.create(appContext)
             )
         }
 

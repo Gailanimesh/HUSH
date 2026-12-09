@@ -32,8 +32,11 @@ import org.json.JSONObject
 class OsmPlacesProvider(
     private val overpassHttp: HttpClient,
     private val overpassMirrors: List<String> = listOf(
+        // mail.ru first: overpass-api.de is often at capacity and can hang a query for a minute.
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         "https://overpass-api.de/api/interpreter",
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter"
     ),
     private val photonBase: String = "https://photon.komoot.io",
     /**
@@ -55,6 +58,14 @@ class OsmPlacesProvider(
     private data class Area(val latE4: Long, val lngE4: Long, val radiusMeters: Int)
 
     private class Fetched(val places: List<Place>, val atMillis: Long)
+
+    /** Until when (on [now]) Photon is skipped after failing: a hung Photon costs each call its timeout. */
+    @Volatile
+    private var photonDownUntil = 0L
+
+    /** The Overpass mirror that answered last; the next query starts there. */
+    @Volatile
+    private var goodMirror = 0
 
     private val areaLock = Mutex()
     private val fetched = HashMap<Area, Fetched>()
@@ -223,14 +234,17 @@ class OsmPlacesProvider(
 
     private suspend fun fetchElements(query: String): JSONArray {
         var sawQuota = false
-        for (mirror in overpassMirrors) {
+        val start = goodMirror.coerceIn(0, (overpassMirrors.size - 1).coerceAtLeast(0))
+        for (step in overpassMirrors.indices) {
+            val index = (start + step) % overpassMirrors.size
             try {
-                val resp = overpassHttp.postForm(mirror, mapOf("data" to query))
+                val resp = overpassHttp.postForm(overpassMirrors[index], mapOf("data" to query))
                 if (resp.code == 429) sawQuota = true
                 if (resp.code !in 200..299) continue
                 val json = JSONObject(resp.body)
                 val elements = json.optJSONArray("elements") ?: JSONArray()
                 if (elements.length() == 0 && json.has("remark")) continue
+                goodMirror = index
                 return elements
             } catch (e: CancellationException) {
                 throw e
@@ -247,6 +261,16 @@ class OsmPlacesProvider(
     }
 
     private suspend fun photonFeatures(url: String): JSONArray {
+        if (photonDownUntil > 0 && now() < photonDownUntil) throw PlacesException(PlacesException.Kind.UNAVAILABLE, "Photon failed moments ago")
+        try {
+            return photonAnswer(url)
+        } catch (e: PlacesException) {
+            if (e.kind != PlacesException.Kind.OFFLINE) photonDownUntil = now() + PHOTON_BACKOFF_MILLIS
+            throw e
+        }
+    }
+
+    private suspend fun photonAnswer(url: String): JSONArray {
         val resp = try {
             photonHttp.get(url)
         } catch (e: CancellationException) {
@@ -350,6 +374,7 @@ class OsmPlacesProvider(
 
     private companion object {
         const val CACHE_MILLIS = 2 * 60 * 1000L
+        const val PHOTON_BACKOFF_MILLIS = 60 * 1000L
         // Under the 60 s read timeout PlacesRepository gives the OSM client.
         const val QUERY_TIMEOUT_SECONDS = 55
         // Photon's maximum.

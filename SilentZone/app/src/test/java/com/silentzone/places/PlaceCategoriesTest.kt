@@ -156,7 +156,7 @@ class PlaceCategoriesTest {
                 CategoryRule.CATEGORY_THEATER to listOf("amenity:cinema", "amenity:theatre"),
                 CategoryRule.CATEGORY_LIBRARY to listOf("amenity:library"),
                 CategoryRule.CATEGORY_OFFICE to listOf("office", "amenity:coworking_space", "amenity:conference_centre"),
-                CategoryRule.CATEGORY_COLLEGE to listOf("amenity:college", "amenity:university", "amenity:school"),
+                CategoryRule.CATEGORY_COLLEGE to listOf("amenity:college", "amenity:university", "amenity:school", "office:educational_institution"),
                 CategoryRule.CATEGORY_HEALTHCARE to listOf("amenity:hospital", "amenity:clinic", "amenity:doctors"),
                 CategoryRule.CATEGORY_CAFE to listOf("amenity:cafe")
             ),
@@ -186,5 +186,17 @@ class PlaceCategoriesTest {
                 assertEquals(tag, category, PlaceCategories.fromOsmTags(mapOf(key to value))?.category)
             }
         }
+    }
+
+    @Test
+    fun aSchoolMappedAsAnOfficeIsASchool() {
+        assertEquals(
+            PlaceCategories.Match(com.silentzone.data.model.CategoryRule.CATEGORY_COLLEGE, "School or institute"),
+            PlaceCategories.fromOsmTags(mapOf("office" to "educational_institution"))
+        )
+        assertEquals(
+            com.silentzone.data.model.CategoryRule.CATEGORY_OFFICE,
+            PlaceCategories.fromOsmTags(mapOf("office" to "insurance"))?.category
+        )
     }
 }

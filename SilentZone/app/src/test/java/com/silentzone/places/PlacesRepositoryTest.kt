@@ -543,6 +543,20 @@ class PlacesRepositoryTest {
     }
 
     @Test
+    fun aCampusMappedAsPointAndOutlineIsOnePlace() = runTest {
+        // The same hospital as a point and as its building, ~110 m apart; a namesake ~330 m away stays.
+        val provider = FakeProvider("osm", onNearby = {
+            listOf(
+                place("node", "Hinduja Hospital", 12.0010),
+                place("way", "Hinduja Hospital", 12.0010 + 0.001),
+                place("other", "Hinduja Hospital", 12.0010 + 0.003)
+            )
+        })
+        val last = newRepo(provider, null).nearby(center, 2000, setOf("health")).toList().last()
+        assertEquals(listOf("node", "other"), last.map { it.id })
+    }
+
+    @Test
     fun nearerDuplicateWins() = runTest {
         // "far" arrives first, "near" later; same name, ~30 m apart.
         val provider = FakeProvider("osm", onNearby = {

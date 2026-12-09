@@ -115,6 +115,7 @@ internal enum class HomeTab(val label: String) { PLACES("Places"), TRIPS("Trips"
 
 private const val HERO_KEY = "hero"
 private const val SETUP_KEY = "setup"
+private const val POWER_SAVER_KEY = "power_saver"
 private const val TABS_KEY = "tabs"
 
 /** Room above the tabs in the list. The pinned copy leaves it out and sits right under the status bar. */
@@ -138,6 +139,7 @@ fun DashboardScreen(
     val context = LocalContext.current
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val alarms by viewModel.alarms.collectAsStateWithLifecycle()
+    val powerSave = rememberPowerSaveMode()
     val loaded by viewModel.listsLoaded.collectAsStateWithLifecycle()
     val sound by viewModel.soundState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionStatus.collectAsStateWithLifecycle()
@@ -338,6 +340,11 @@ fun DashboardScreen(
                                     onSkip = viewModel::dismissStep,
                                     modifier = Modifier.homeItem(this, motion)
                                 )
+                            }
+                        }
+                        if (powerSave && (zones.any { it.isActive } || alarms.any { it.isArmed })) {
+                            item(key = POWER_SAVER_KEY) {
+                                PowerSaverNote(Modifier.homeItem(this, motion))
                             }
                         }
                         item(key = TABS_KEY) {

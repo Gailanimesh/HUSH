@@ -23,6 +23,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** What the search box says while it has no suggestions to show. */
+enum class SearchStatus { Idle, Searching, NoResults, Failed }
+
 /** What the bottom card says about the place under the pin. */
 enum class PinLookup { Idle, Finding, Failed }
 
@@ -44,6 +47,8 @@ class LocationPickerState(
     var query by mutableStateOf("")
         private set
     var suggestions by mutableStateOf<List<Suggestion>>(emptyList())
+        private set
+    var searchStatus by mutableStateOf(SearchStatus.Idle)
         private set
 
     /** The chosen point, under the pin. Null until the user picks something. */
@@ -99,8 +104,10 @@ class LocationPickerState(
         if (q.length < MIN_QUERY_LENGTH) {
             suggestJob = null
             suggestions = emptyList()
+            searchStatus = SearchStatus.Idle
             return
         }
+        searchStatus = SearchStatus.Searching
         suggestJob = scope.launch {
             delay(SUGGEST_DEBOUNCE_MS)
             // The faster provider's answer shows at once; the merged list replaces it when the other answers.
@@ -114,8 +121,14 @@ class LocationPickerState(
                     if (generation == suggestGeneration) suggestions = found
                 }
             }
-            // A search that fails without any answer shows nothing; a list already shown stays.
-            if (outcome.isFailure && !answered && generation == suggestGeneration) suggestions = emptyList()
+            // A search that fails without any answer says so; a list already shown stays.
+            if (generation != suggestGeneration) return@launch
+            if (outcome.isFailure && !answered) suggestions = emptyList()
+            searchStatus = when {
+                suggestions.isNotEmpty() -> SearchStatus.Idle
+                outcome.isFailure -> SearchStatus.Failed
+                else -> SearchStatus.NoResults
+            }
         }
     }
 
@@ -222,6 +235,7 @@ class LocationPickerState(
         suggestGeneration++
         query = ""
         suggestions = emptyList()
+        searchStatus = SearchStatus.Idle
     }
 
     private fun beginLookup(): Int {

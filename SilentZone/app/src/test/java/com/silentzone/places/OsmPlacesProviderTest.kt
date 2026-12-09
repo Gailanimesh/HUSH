@@ -180,22 +180,26 @@ class OsmPlacesProviderTest {
             listOf(listOf("osm:node/1"), listOf("osm:node/2"), listOf("osm:node/3")),
             results.map { list -> list.map { it.id } }
         )
-        // Photon was asked first every time; one shared Overpass query answered all three.
-        assertEquals(3, photon.urls.size)
+        // Photon was asked once: after failing it is skipped for a minute. One shared Overpass
+        // query answered all three.
+        assertEquals(1, photon.urls.size)
         assertTrue(photon.urls.all { it.startsWith("https://photon.komoot.io/reverse?") })
         assertEquals(1, overpass.forms.size)
     }
 
     @Test
     fun aCachedOverpassAnswerIsServedWithoutAskingPhoton() = runTest {
+        var clock = 1_000_000L
         val photon = FakeHttp(mutableListOf(HttpResponse(503, ""), HttpResponse(200, noFeatures)))
         val overpass = FakeHttp(mutableListOf(HttpResponse(200, mixed)))
-        val p = osm(photon, overpass)
+        val p = OsmPlacesProvider(overpass, listOf("https://m1", "https://m2"), now = { clock }, photonHttp = photon)
         p.nearby(center, 1500, worship)
         assertEquals(listOf("osm:node/2"), p.nearby(center, 1500, theater).map { it.id })
         assertEquals(1, photon.urls.size)
         assertEquals(1, overpass.forms.size)
-        // Another radius is another area, with no Overpass answer yet: Photon is asked.
+        // Another radius is another area, with no Overpass answer yet: once Photon's minute off
+        // has passed, Photon is asked.
+        clock += 60_001
         assertTrue(p.nearby(center, 3000, theater).isEmpty())
         assertEquals(2, photon.urls.size)
         assertEquals(1, overpass.forms.size)
@@ -279,12 +283,40 @@ class OsmPlacesProviderTest {
         OsmPlacesProvider(http, photonHttp = failingPhoton()).nearby(center, 1500, worship)
         assertEquals(
             listOf(
-                "https://overpass-api.de/api/interpreter",
-                "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+                "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+                "https://overpass-api.de/api/interpreter"
             ),
             http.urls
         )
         http.forms.forEach { assertTrue(it.getValue("data").contains("[timeout:55]")) }
+    }
+
+    @Test
+    fun aFailedPhotonIsSkippedForAMinute() = runTest {
+        var clock = 1_000_000L
+        val photon = FakeHttp(
+            mutableListOf(HttpResponse(503, ""), HttpResponse(200, fixture("photon_search.json")))
+        )
+        val p = OsmPlacesProvider(FakeHttp(mutableListOf()), listOf("https://m1"), now = { clock }, photonHttp = photon)
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.suggest("st mary", center) })
+        clock += 59_000
+        // Within the minute: failed at once, without waiting on Photon again.
+        assertEquals(PlacesException.Kind.UNAVAILABLE, kindOf { p.suggest("st mary", center) })
+        assertEquals(1, photon.urls.size)
+        clock += 1_001
+        assertTrue(p.suggest("st mary", center).isNotEmpty())
+        assertEquals(2, photon.urls.size)
+    }
+
+    @Test
+    fun theNextQueryStartsAtTheMirrorThatAnswered() = runTest {
+        val http = FakeHttp(
+            mutableListOf(HttpResponse(504, ""), HttpResponse(200, mixed), HttpResponse(200, mixed))
+        )
+        val p = OsmPlacesProvider(http, listOf("https://m1", "https://m2"), photonHttp = failingPhoton())
+        p.nearby(center, 1500, worship)
+        p.nearby(center, 3000, worship)
+        assertEquals(listOf("https://m1", "https://m2", "https://m2"), http.urls)
     }
 
     @Test
@@ -359,8 +391,10 @@ class OsmPlacesProviderTest {
                 HttpResponse(200, fixture("photon_reverse.json"))
             )
         )
-        val p = OsmPlacesProvider(overpass, listOf("https://m1"), photonHttp = photon)
+        var clock = 1_000_000L
+        val p = OsmPlacesProvider(overpass, listOf("https://m1"), now = { clock }, photonHttp = photon)
         p.nearby(center, 1500, worship)
+        clock += 60_001 // past Photon's minute off after failing
         p.suggest("st mary", center)
         p.placeAt(center)
         assertEquals(listOf("https://m1"), overpass.urls)

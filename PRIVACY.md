@@ -23,7 +23,8 @@ Your saved places, alarms and settings are stored only on your device. Hush neve
 
 The map and the place search need outside services to answer. When you use them, Hush sends these services positions (the map centre, the pin you dropped, or where you are searching nearby) and the text you type in search:
 
-- **OpenStreetMap services:** [Photon](https://photon.komoot.io) for search, [Overpass API](https://overpass-api.de) for nearby places, and [OpenFreeMap](https://openfreemap.org) for map tiles.
+- **OpenStreetMap services:** [Photon](https://photon.komoot.io) for search, [Overpass API](https://overpass-api.de) and its public mirrors for nearby places, and [OpenFreeMap](https://openfreemap.org) for map tiles.
+- **Your phone's own place search** (Android's geocoder, run by Google's location service on most phones), for search and for naming a dropped pin. Its maker's privacy policy covers it.
 - **Ola Maps** ([api.olamaps.io](https://maps.olakrutrim.com)), only in builds that include an Ola Maps key.
 
 These requests carry no name, account or device ID. They do carry your IP address, as every internet request does. Each service handles that data under its own privacy policy. Hush does not send them your saved places or your movement history.
