@@ -1,6 +1,9 @@
 package com.silentzone
 
+import android.app.ApplicationExitInfo
 import com.silentzone.location.BackgroundHealth
+import com.silentzone.location.StopCause
+import com.silentzone.location.StopRecord
 import com.silentzone.location.ProximityPolicy
 import com.silentzone.location.ProximityPolicy.Stillness
 import com.silentzone.location.ProximityPolicy.Tier
@@ -92,6 +95,51 @@ class BackgroundSurvivalTest {
         assertTrue(realme.body.contains("open it again afterwards"))
         val stopped = PhoneMakerSettings.guide(PhoneMaker.COLOROS, "Realme", stopped = true)
         assertEquals("Your Realme stopped Hush", stopped.title)
+    }
+
+    @Test fun aRecordedStopSaysWhenAndHow() {
+        // What the user's RMX3392 recorded: com.oplus.battery force-stopped Hush at 21:38.
+        val forced = PhoneMakerSettings.guide(PhoneMaker.COLOROS, "Realme", true, "yesterday at 9:38 PM", StopCause.FORCE_STOPPED)
+        assertEquals("Hush was closed yesterday at 9:38 PM", forced.title)
+        // Android can't tell a Force stop tap from the battery manager, so the words don't blame.
+        assertTrue(forced.body.startsWith("If you didn't close it yourself, your Realme's battery manager did."))
+        assertTrue(forced.body.contains("Lock Hush in recent apps"))
+        val memory = PhoneMakerSettings.guide(PhoneMaker.COLOROS, "Realme", true, "at 8:02 AM", StopCause.LOW_MEMORY)
+        assertEquals("Your Realme closed Hush at 8:02 AM", memory.title)
+        assertTrue(PhoneMakerSettings.guide(PhoneMaker.XIAOMI, "Redmi", false).body.contains("Lock Hush in recent apps"))
+    }
+
+    @Test fun stopTimeReadsLikeSpeech() {
+        val zone = java.time.ZoneId.of("Asia/Kolkata")
+        fun at(text: String) = java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        val now = at("2026-12-09T09:00")
+        assertEquals("at 8:10 AM", PhoneMakerSettings.stopTime(at("2026-12-09T08:10"), now, zone, "8:10 AM"))
+        assertEquals("yesterday at 9:38 PM", PhoneMakerSettings.stopTime(at("2026-12-08T21:38"), now, zone, "9:38 PM"))
+        assertEquals(
+            "on 5 Dec at 9:38 PM",
+            PhoneMakerSettings.stopTime(at("2026-12-05T21:38"), now, zone, "9:38 PM", java.util.Locale.UK)
+        )
+    }
+
+    @Test fun onlyThePhonesStopsCount() {
+        assertEquals(StopCause.FORCE_STOPPED, StopRecord.causeFor(ApplicationExitInfo.REASON_USER_REQUESTED))
+        assertEquals(StopCause.LOW_MEMORY, StopRecord.causeFor(ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertEquals(StopCause.BATTERY_USE, StopRecord.causeFor(ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE))
+        assertEquals(StopCause.OTHER, StopRecord.causeFor(ApplicationExitInfo.REASON_SIGNALED))
+        assertNull("Hush's own crash", StopRecord.causeFor(ApplicationExitInfo.REASON_CRASH))
+        assertNull("the user took a permission away", StopRecord.causeFor(ApplicationExitInfo.REASON_PERMISSION_CHANGE))
+        assertNull("Hush stopped itself", StopRecord.causeFor(ApplicationExitInfo.REASON_EXIT_SELF))
+    }
+
+    @Test fun changingTheSwitchesIsNotAnInterruption() {
+        val opened = 1_000_000L
+        val window = BackgroundHealth.SWITCH_CHANGE_WINDOW_MS
+        assertTrue(BackgroundHealth.fromSwitchChange(opened, stoppedAt = opened + 30_000L, now = opened + window * 4))
+        assertFalse("stopped long after", BackgroundHealth.fromSwitchChange(opened, opened + window + 1, opened + window * 4))
+        assertFalse("stopped before Hush sent them there", BackgroundHealth.fromSwitchChange(opened, opened - 1, opened + 60_000L))
+        assertFalse("never sent there", BackgroundHealth.fromSwitchChange(0L, 5L, 10L))
+        // No record (Android 10 and older): judge by when Hush was reopened.
+        assertTrue(BackgroundHealth.fromSwitchChange(opened, null, opened + 60_000L))
     }
 
     // --- Interrupted detection ---------------------------------------------------------------

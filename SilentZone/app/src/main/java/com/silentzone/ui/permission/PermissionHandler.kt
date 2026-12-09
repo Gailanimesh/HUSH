@@ -16,6 +16,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.silentzone.location.BackgroundHealth
+import com.silentzone.location.StopCause
 
 enum class Readiness {
     /** Everything Hush needs to work with the app closed is in place. */
@@ -60,7 +61,11 @@ data class PermissionStatus(
     /** This phone's maker has its own app killer and the user hasn't been through its settings. */
     val phoneMakerStepPending: Boolean = false,
     /** Hush found its tracker stopped since the user last went through the maker's settings. */
-    val phoneMakerStoppedHush: Boolean = false
+    val phoneMakerStoppedHush: Boolean = false,
+    /** When the phone stopped Hush (epoch ms), if [phoneMakerStoppedHush]; 0 when unknown. */
+    val stoppedAt: Long = 0L,
+    /** How the phone stopped Hush, when Android recorded it. */
+    val stopCause: StopCause? = null
 ) {
     /** Steps still open, most important first. */
     val pendingSteps: List<SetupStep>
@@ -112,6 +117,7 @@ object PermissionHandler {
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val lowRam = activityManager?.isLowRamDevice == true
         val vendorPending = PhoneMakerSettings.current() != null && !BackgroundHealth.vendorStepDone(context)
+        val stoppedAt = if (vendorPending) BackgroundHealth.interruptedAt(context) else 0L
         return PermissionStatus(
             isLocationEnabled = isLocationEnabled(context),
             hasFineLocation = granted(Manifest.permission.ACCESS_FINE_LOCATION),
@@ -128,7 +134,9 @@ object PermissionHandler {
                 activityManager?.isBackgroundRestricted == true,
             pausedWhenUnused = isPausedWhenUnused(context),
             phoneMakerStepPending = vendorPending,
-            phoneMakerStoppedHush = vendorPending && BackgroundHealth.interruptedAt(context) > 0L
+            phoneMakerStoppedHush = stoppedAt > 0L,
+            stoppedAt = stoppedAt,
+            stopCause = if (stoppedAt > 0L) BackgroundHealth.stopCause(context) else null
         )
     }
 

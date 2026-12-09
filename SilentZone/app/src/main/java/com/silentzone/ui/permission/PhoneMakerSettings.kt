@@ -5,6 +5,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.silentzone.location.StopCause
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** Phone makers whose own battery managers stop background apps beyond what Android does. */
@@ -47,18 +52,52 @@ object PhoneMakerSettings {
         return "your phone"
     }
 
-    fun guide(maker: PhoneMaker, brand: String, stopped: Boolean): Guide {
-        val title = if (stopped) "Your $brand stopped Hush" else "Let Hush run on your $brand"
-        val why = if (stopped) {
-            "While it was stopped, your places and trips couldn't react."
-        } else {
-            "$brand phones close apps in the background on their own, even after Android allows them."
+    /**
+     * When the phone stopped Hush, as it reads after "closed": "at 9:38 PM", "yesterday at
+     * 9:38 PM", "on 7 Dec at 9:38 PM". [clock] is the time already in the user's 12/24-hour style.
+     */
+    fun stopTime(stoppedAt: Long, now: Long, zone: ZoneId, clock: String, locale: Locale = Locale.getDefault()): String {
+        val day = Instant.ofEpochMilli(stoppedAt).atZone(zone).toLocalDate()
+        return when (ChronoUnit.DAYS.between(day, Instant.ofEpochMilli(now).atZone(zone).toLocalDate())) {
+            0L -> "at $clock"
+            1L -> "yesterday at $clock"
+            else -> "on ${day.format(DateTimeFormatter.ofPattern("d MMM", locale))} at $clock"
         }
+    }
+
+    /**
+     * The words for the phone-maker step. [stopped] when Hush found its tracker stopped; [stoppedWhen]
+     * (from [stopTime]) and [cause] when Android recorded the moment and how.
+     */
+    fun guide(
+        maker: PhoneMaker,
+        brand: String,
+        stopped: Boolean,
+        stoppedWhen: String? = null,
+        cause: StopCause? = null
+    ): Guide {
+        val whenSuffix = stoppedWhen?.let { " $it" } ?: ""
+        val paused = "Your places and trips were paused until you opened Hush again."
+        val (title, why) = when {
+            !stopped -> "Let Hush run on your $brand" to
+                "$brand phones close apps in the background on their own, even after Android allows them."
+            // Android can't say whether this was the user's Force stop or the battery manager.
+            cause == StopCause.FORCE_STOPPED -> "Hush was closed$whenSuffix" to
+                "If you didn't close it yourself, your $brand's battery manager did. $paused"
+            cause == StopCause.LOW_MEMORY -> "Your $brand closed Hush$whenSuffix" to
+                "It was freeing memory for other apps. $paused"
+            cause == StopCause.BATTERY_USE -> "Your $brand closed Hush$whenSuffix" to
+                "It decided Hush was using too much battery in the background. $paused"
+            stoppedWhen != null -> "Your $brand stopped Hush$whenSuffix" to paused
+            else -> "Your $brand stopped Hush" to "While it was stopped, your places and trips couldn't react."
+        }
+        // Clearing recent apps on these phones force-stops everything that isn't locked there.
+        val lock = "Lock Hush in recent apps: open recent apps, pull the Hush card down (or tap its menu) and tap Lock."
         return when (maker) {
-            PhoneMaker.COLOROS -> Guide(title, "$why In App info, open Battery usage and turn on Allow background activity and Allow auto-launch. On older versions, auto-launch is under Settings → App management. $brand closes Hush when you change these, so open it again afterwards.", "Open App info")
-            PhoneMaker.XIAOMI -> Guide(title, "$why In App info, turn on Autostart, then open Battery saver and choose No restrictions.", "Open App info")
-            PhoneMaker.VIVO -> Guide(title, "$why Turn on Autostart for Hush, and in App info → Battery allow high background power use.", "Open settings")
-            PhoneMaker.HUAWEI -> Guide(title, "$why In App launch, set Hush to Manage manually and keep all three switches on.", "Open settings")
+            PhoneMaker.COLOROS -> Guide(title, "$why\n\n1. In App info, open Battery usage and turn on Allow background activity and Allow auto-launch. On older versions, auto-launch is under Settings → App management.\n2. $lock\n\n$brand closes Hush when you change these switches, so open it again afterwards.", "Open App info")
+            PhoneMaker.XIAOMI -> Guide(title, "$why\n\n1. In App info, turn on Autostart, then open Battery saver and choose No restrictions.\n2. Lock Hush in recent apps: open recent apps, long-press the Hush card and tap the lock.", "Open App info")
+            PhoneMaker.VIVO -> Guide(title, "$why\n\n1. Turn on Autostart for Hush, and in App info → Battery allow high background power use.\n2. Lock Hush in recent apps: open recent apps and pull the Hush card down.", "Open settings")
+            PhoneMaker.HUAWEI -> Guide(title, "$why\n\n1. In App launch, set Hush to Manage manually and keep all three switches on.\n2. Lock Hush in recent apps: open recent apps and pull the Hush card down.", "Open settings")
             PhoneMaker.SAMSUNG -> Guide(title, "$why In App info → Battery choose Unrestricted, and keep Hush out of Sleeping and Deep sleeping apps.", "Open App info")
         }
     }

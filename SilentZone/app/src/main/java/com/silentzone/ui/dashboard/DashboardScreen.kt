@@ -1,5 +1,6 @@
 package com.silentzone.ui.dashboard
 
+import com.silentzone.location.StopCause
 import android.location.Location
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
@@ -323,6 +324,13 @@ fun DashboardScreen(
                                         step = step,
                                         remaining = visibleSteps.size,
                                         phoneMakerStopped = permissions.phoneMakerStoppedHush,
+                                        stoppedWhen = permissions.stoppedAt.takeIf { it > 0L && permissions.stopCause != null }?.let {
+                                            PhoneMakerSettings.stopTime(
+                                                it, System.currentTimeMillis(), java.time.ZoneId.systemDefault(),
+                                                android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(it))
+                                            )
+                                        },
+                                        stopCause = permissions.stopCause,
                                         blocked = step.name in blockedSteps,
                                         canSkip = PermissionStatus.canSkip(step, neededNow)
                                     ),
@@ -539,7 +547,15 @@ private fun blockedCopyFor(step: SetupStep): StepCopy? = when (step) {
     else -> null
 }
 
-private fun copyFor(step: SetupStep, phoneMakerStopped: Boolean, blocked: Boolean): StepCopy =
+private fun copyFor(view: SetupView): StepCopy = copyFor(view.step, view.phoneMakerStopped, view.blocked, view.stoppedWhen, view.stopCause)
+
+private fun copyFor(
+    step: SetupStep,
+    phoneMakerStopped: Boolean,
+    blocked: Boolean,
+    stoppedWhen: String? = null,
+    stopCause: StopCause? = null
+): StepCopy =
     (if (blocked) blockedCopyFor(step) else null) ?: when (step) {
     SetupStep.LOCATION_SERVICES -> StepCopy("Turn on location", "Hush can't tell where you are while location is off.", "Open location settings")
     SetupStep.PRECISE_LOCATION -> StepCopy("Allow precise location", "Places can be as small as one building, so Hush needs your exact position.", "Allow")
@@ -555,7 +571,9 @@ private fun copyFor(step: SetupStep, phoneMakerStopped: Boolean, blocked: Boolea
         if (maker == null) {
             StepCopy("Let Hush run in the background", "Make sure your phone's battery settings don't close Hush.", "Open App info")
         } else {
-            val guide = PhoneMakerSettings.guide(maker, PhoneMakerSettings.brandName(Build.MANUFACTURER, Build.BRAND), phoneMakerStopped)
+            val guide = PhoneMakerSettings.guide(
+                maker, PhoneMakerSettings.brandName(Build.MANUFACTURER, Build.BRAND), phoneMakerStopped, stoppedWhen, stopCause
+            )
             StepCopy(guide.title, guide.body, guide.action)
         }
     }
@@ -566,10 +584,13 @@ private data class SetupView(
     val remaining: Int,
     val phoneMakerStopped: Boolean,
     val blocked: Boolean,
-    val canSkip: Boolean
+    val canSkip: Boolean,
+    /** When the phone stopped Hush ("yesterday at 9:38 PM"), if Android recorded it. */
+    val stoppedWhen: String? = null,
+    val stopCause: StopCause? = null
 ) {
     /** The card's words change wholesale with any of these; only then do they swap. */
-    val copyKey get() = Triple(step, blocked, phoneMakerStopped)
+    val copyKey get() = listOf(step, blocked, phoneMakerStopped, stoppedWhen, stopCause)
 }
 
 private val SetupRise = 6.dp
@@ -589,7 +610,7 @@ private fun SetupCard(view: SetupView, onAction: (SetupStep) -> Unit, onSkip: (S
         modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)
     ) {
         AnimatedContent(view, transitionSpec = { swap }, contentKey = { it.copyKey }, label = "setup") { shown ->
-            val copy = copyFor(shown.step, shown.phoneMakerStopped, shown.blocked)
+            val copy = copyFor(shown)
             val accent = if (shown.step.required) Hush.colors.alert else Hush.colors.quiet
             Column(Modifier.padding(20.dp)) {
                 Text(
