@@ -93,6 +93,9 @@ class BackgroundSurvivalTest {
         assertTrue(realme.body.contains("Allow auto-launch"))
         // Realme force-stops the app when these switches change (seen on the user's RMX3392).
         assertTrue(realme.body.contains("open it again afterwards"))
+        // realme UI 4.0's "Ultra standby mode" closed Hush overnight with every other switch on.
+        assertTrue(realme.body.contains("set Optimised standby to Off"))
+        assertTrue(realme.body.contains("Don't optimise"))
         val stopped = PhoneMakerSettings.guide(PhoneMaker.COLOROS, "Realme", stopped = true)
         assertEquals("Your Realme stopped Hush", stopped.title)
     }

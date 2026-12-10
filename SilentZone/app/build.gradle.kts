@@ -30,8 +30,8 @@ android {
         applicationId = "com.silentzone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.1.5"
+        versionCode = 8
+        versionName = "1.1.6"
 
         buildConfigField("String", "CONTACT_URL", "\"https://github.com/Gailanimesh/HUSH\"")
         buildConfigField(
